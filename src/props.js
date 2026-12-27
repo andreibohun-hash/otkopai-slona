@@ -1,59 +1,97 @@
 'use strict';
-/* Прилавок, подставки, стеклянные полки в витрине, колпак над закрытой подставкой и тёмное ядро горы. Геометрия собирается здесь же, свет — LIGHT, шейдеры — SHADERS.
-     const pr = makeProps(THREE, G, tex)   tex — { rt_a, rt_n, crumb } из комнаты
-     pr.fly([x, y, z, поворот, наклон, взмах, видна])   pr.bits([{ p, q, s, c }])   pr.desk(виден) — для заставки
-     pr.pads(список [x, z, R, свечение])   pr.bell(номер подставки, видимость)   pr.core(высоты A, высоты B, доля)   pr.blobs([x, z, r, сила]) */
+/* Витрина и гости заставки: стеклянные полки, бабочка, обломки стены. Геометрия собирается здесь, шейдеры — SHADERS, свет — LIGHT.
+     const pr = makeProps(THREE, G, tex)      tex — { rt_a } из комнаты
+     pr.fly([x, y, z, поворот, наклон, взмах, видна]);  pr.bits([{ p, q, s, c }]) */
 window.makeProps = function (THREE, G, tex) {
-  const S = window.SHADERS, U = G.U; Object.assign(U, { uA: { value: tex.rt_a }, uN: { value: tex.rt_n }, uCrumb: { value: tex.crumb }, uPad: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, -9, 0, 0)) }, uPadG: { value: Array.from({ length: 8 }, () => new THREE.Vector2()) }, uBlob: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) }, uMix: { value: 0 }, uGlassA: { value: 1 } });
-  const maker = () => { const P = [], N = [], T = [], A = [], I = []; const v = (p, n, u, m) => { P.push(...p); N.push(...n); T.push(...(u || [0, 0])); A.push(...m); return P.length / 3 - 1; }, quad = (a, b, c, d) => I.push(a, b, c, a, c, d);
-    return { v, quad, I,
-      grid(o, ex, ey, n, nx, ny, m) { const b = P.length / 3; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) v([0, 1, 2].map((k) => o[k] + ex[k] * i / nx + ey[k] * j / ny), n, [i / nx, j / ny], m); for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = b + j * (nx + 1) + i; quad(a, a + 1, a + nx + 2, a + nx + 1); } },
-      lathe(prof, seg, m, at) {      // профиль сверху вниз — нормали смотрят наружу; пологий излом сглажен, острый остаётся ребром
-        const X = at || [0, 0, 0], sn = []; for (let k = 0; k + 1 < prof.length; k++) { const dr = prof[k + 1][0] - prof[k][0], dy = prof[k + 1][1] - prof[k][1], l = Math.hypot(dr, dy) || 1; sn.push([-dy / l, dr / l]); }
-        const bend = (k, j) => { const p = sn[k], q = sn[j]; if (!q || p[0] * q[0] + p[1] * q[1] < 0.62) return p; const l = Math.hypot(p[0] + q[0], p[1] + q[1]); return [(p[0] + q[0]) / l, (p[1] + q[1]) / l]; };
-        for (let k = 0; k < sn.length; k++) { const e = [[prof[k], bend(k, k - 1)], [prof[k + 1], bend(k, k + 1)]], b = P.length / 3; for (let s = 0; s <= seg; s++) { const f = s / seg * Math.PI * 2, c = Math.cos(f), d = Math.sin(f); e.forEach(([q, n], i) => v([X[0] + c * q[0], X[1] + q[1], X[2] + d * q[0]], [c * n[0], n[1], d * n[0]], [s / seg, i], m)); } for (let s = 0; s < seg; s++) { const i = b + s * 2; quad(i, i + 1, i + 3, i + 2); } } },
-      make() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(T, 2)); g.setAttribute('aM', new THREE.Float32BufferAttribute(A, 2)); g.setIndex(I); return g; } }; };
-  const add = (g, m, o) => { const q = new THREE.Mesh(g, m); q.frustumCulled = false; q.matrixAutoUpdate = false; q.renderOrder = o; G.scene.add(q); return q; };
-  const mProp = G.mat(S.VS_PROP, S.FS_PROP, { side: THREE.DoubleSide }), mGlass = G.mat(S.VS_PROP, S.FS_GLASS, { side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  let desk = null;
-  // ---------- прилавок: столешница со скруглёнными краями, латунная жилка, тумба ----------
-  { const g = maker(), X = DESK.X, y = DESK.Y, r = 0.018, W = [0, -1], B = [1, -1], f = DESK.FAR + r, n = DESK.NEAR - r, l0 = DESK.FAR + 0.052, l1 = l0 + 0.012;
-    for (const [a, b, m, h] of [[f, l0, W, 0], [l0, l1, B, 0.0006], [l1, n - 0.045, W, 0], [n - 0.045, n - 0.033, B, 0.0006], [n - 0.033, n, W, 0]]) g.grid([-X, y + h, b], [2 * X, 0, 0], [0, 0, a - b], [0, 1, 0], 28, Math.max(1, Math.round((b - a) / 0.07)), m);
-    for (const [z, s] of [[f, -1], [n, 1]]) for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI / 2, b = (k + 1) / 5 * Math.PI / 2, c = (a + b) / 2, A = [z + s * Math.sin(a) * r, y - r + Math.cos(a) * r], Q = [z + s * Math.sin(b) * r, y - r + Math.cos(b) * r]; g.grid([-X, A[1], A[0]], [2 * X, 0, 0], [0, Q[1] - A[1], Q[0] - A[0]], [0, Math.cos(c), s * Math.sin(c)], 20, 1, W); }
-    g.grid([-X, y - DESK.T, DESK.FAR], [2 * X, 0, 0], [0, DESK.T - r, 0], [0, 0, -1], 20, 1, W); g.grid([-X, y - DESK.T, DESK.NEAR], [2 * X, 0, 0], [0, DESK.T - r, 0], [0, 0, 1], 20, 1, W);
-    // тумба: к игроку — три филёнки с латунной рамкой
-    g.grid([-X, 0, DESK.NEAR - 0.05], [2 * X, 0, 0], [0, y - DESK.T, 0], [0, 0, 1], 24, 8, W); g.grid([-X, 0, DESK.FAR + 0.05], [2 * X, 0, 0], [0, y - DESK.T, 0], [0, 0, -1], 24, 8, W);
-    for (let k = -1; k <= 1; k++) { const w = 0.72, h = 0.36, cx = k * 0.86, z = DESK.NEAR - 0.046, y0 = 0.1; for (const [x, yy, ww, hh] of [[cx - w / 2, y0, w, 0.012], [cx - w / 2, y0 + h, w, 0.012], [cx - w / 2, y0, 0.012, h], [cx + w / 2 - 0.012, y0, 0.012, h + 0.012]]) g.grid([x, yy, z], [ww, 0, 0], [0, hh, 0], [0, 0, 1], 2, 2, B); }
-    desk = add(g.make(), mProp, 3); }
-  // ---------- подставки: бархатная подушка в латунном ободе; радиус и место — из uPad ----------
-  { const g = maker(); for (let n = 0; n < 8; n++) { const V = [2, n], B = [1, n]; g.lathe([[0.0, 0.0155], [0.35, 0.0153], [0.62, 0.0142], [0.80, 0.0118], [0.86, 0.0085]], 56, V); g.lathe([[0.85, 0.0085], [0.862, 0.0150], [0.885, 0.0185], [0.925, 0.0195], [0.965, 0.0180], [0.99, 0.0130], [1.0, 0.0060], [1.0, 0.0]], 56, B); } add(g.make(), mProp, 3); }
-  // ---------- колпак ----------
-  const bell = (() => { const g = maker(), M = [3, 0], pr = []; for (let k = 12; k >= 1; k--) { const a = k / 12 * Math.PI / 2; pr.push([0.86 * Math.cos(a), 0.8 + 0.72 * Math.sin(a)]); } pr.push([0.86, 0.8], [0.86, 0]); g.lathe(pr, 40, M); const q = add(g.make(), mGlass, 22); q.visible = false; return q; })();
-  // ---------- стеклянные полки ----------
-  { const g = maker(), X = RACK.X, [a, b] = RACK.Z, t = RACK.T; for (const y of RACK.Y) { g.grid([-X, y, b], [2 * X, 0, 0], [0, 0, a - b], [0, 1, 0], 10, 1, [0, -1]); g.grid([-X, y - t, b], [2 * X, 0, 0], [0, t, 0], [0, 0, 1], 10, 1, [1, -1]); } add(g.make(), mGlass, 13);
-    const q = maker(); for (const x of [-X + 0.015, -0.32, 0.32, X - 0.015]) q.lathe([[0.006, 2.62], [0.006, 0.6]], 8, [1, -1], [x, 0, RACK.Z[0] + 0.02]); add(q.make(), mProp, 3); }
-  // ---------- бабочка: крыло — один квадрат, форма и узор в шейдере; светится сама, иначе на телефоне её не найти ----------
-  const fly = (() => { const P = [], U2 = [], I = []; for (const e of [-1, 1]) { const b = P.length / 3; for (let j = 0; j <= 1; j++) for (let i = 0; i <= 4; i++) { P.push(e, i / 4, j); U2.push(i / 4, j); } for (let i = 0; i < 4; i++) I.push(b + i, b + i + 1, b + i + 6, b + i, b + i + 6, b + i + 5); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U2, 2)); g.setIndex(I);
-    const m = G.mat(`layout(location = 0) in vec3 position; in vec2 uv; uniform mat4 viewMatrix, projectionMatrix; uniform vec4 uFly; uniform vec3 uFlyR; out vec2 vQ; out float vL; void main() { float a = uFlyR.z * (1. - .18 * position.y), c = cos(a), s = sin(a); vec3 p = vec3(position.x * position.y * c * .105, position.y * s * .105, (.5 - position.z) * .125 + position.y * .012); float y = uFlyR.x, x = uFlyR.y; p = vec3(p.x, p.y * cos(x) - p.z * sin(x), p.y * sin(x) + p.z * cos(x)); p = vec3(p.x * cos(y) + p.z * sin(y), p.y, p.z * cos(y) - p.x * sin(y)); vQ = uv; vL = .75 + .35 * s; gl_Position = projectionMatrix * viewMatrix * vec4(p + uFly.xyz, 1.); }`,
-      `in vec2 vQ; in float vL; out vec4 o; void main() { vec2 q = vQ; float u = length((q - vec2(.52, .70)) / vec2(.50, .30)), l = length((q - vec2(.38, .24)) / vec2(.36, .25)), d = min(u, l), b = step(q.x, .05) * step(abs(q.y - .52), .34); if (d > 1. && b < .5) discard; float e = smoothstep(.70, .92, d); vec3 c = mix(vec3(.25, .78, 1.), vec3(.05, .30, .95), smoothstep(.1, .8, d)); c = mix(c, vec3(.02, .03, .07), max(e, b)); float s = smoothstep(.06, .03, length((q - vec2(.86, .72)) * vec2(1., .9))) + smoothstep(.05, .02, length((q - vec2(.74, .86)) * vec2(1., .9))); o = vec4(c * vL + s * .9, 1.); }`, { side: THREE.DoubleSide, uniforms: Object.assign({}, U, { uFly: { value: new THREE.Vector4(0, -9, 0, 0) }, uFlyR: { value: new THREE.Vector3() } }) }); const q = add(g, m, 16); q.visible = false; return q; })();
-  // ---------- обломки двери и стены ----------
-  const bits = (() => { const m = G.mat(`layout(location = 0) in vec3 position; in mat4 instanceMatrix; in vec3 instanceColor; uniform mat4 viewMatrix, projectionMatrix; out vec3 vP, vL; flat out vec2 vK;
-void main() { vec3 s = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)), h = fract(sin(vec3(dot(position, vec3(12.9, 78.2, 37.7)), dot(position, vec3(39.3, 11.1, 83.1)), dot(position, vec3(73.1, 52.2, 9.1))) + instanceColor.g * 61.) * 43758.5) - .5, q = position;      // доска расщеплена на концах, кирпич чуть побит, штукатурка — осколок
- if (instanceColor.r < .5) q.y *= 1. + h.x * .55; else q *= 1. + h * (instanceColor.r < 1.5 ? .10 : .75); vL = q * s; vK = instanceColor.rg; vP = (instanceMatrix * vec4(q, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.); }`,
-      `in vec3 vP, vL; flat in vec2 vK; out vec4 o; uniform highp sampler2DArray uA;
-void main() { vec3 g = normalize(cross(dFdx(vP), dFdy(vP))), n = abs(normalize(cross(dFdx(vL), dFdy(vL)))), a; vec2 uv = n.z > max(n.x, n.y) ? vL.xy : n.x > n.y ? vL.zy : vL.xz; float s = floor(vK.y * 3.);
- if (vK.x < .5) a = n.z > .7 ? vec3(.075, .20, .115) * texture(uA, vec3(uv * 2., 7.)).rgb : texture(uA, vec3(uv.yx * 1.6, 0.)).rgb * 1.5; else if (vK.x < 1.5) a = texture(uA, vec3(uv * 1.05 + (s < .5 ? vec2(.783, .187) : s < 1.5 ? vec2(.397, .045) : vec2(.283, .267)), 4.)).rgb; else a = n.z > .7 && vL.z > 0. ? texture(uA, vec3(uv * 1.3 + vK.y, 2.)).rgb : texture(uA, vec3(uv + vK.y, 3.)).rgb * .75;
- o = vec4(tone(a * (volLight(vP, g) + streetLight(vP, g) * .5 + vec3(.06, .055, .05))), 1.); }`, { side: THREE.DoubleSide }); const q = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1, 4, 1, 1), m, 32); q.frustumCulled = false; q.count = 0; q.renderOrder = 3; q.setColorAt(0, new THREE.Color(1, 1, 1)); q.visible = false; G.scene.add(q); return q; })(), bM = new THREE.Matrix4(), bQ = new THREE.Quaternion(), bP = new THREE.Vector3(), bS = new THREE.Vector3(), bC = new THREE.Color();
-  // ---------- ядро горы ----------
-  const F = makeField(), st = 2, cx = Math.floor((F.nx - 1) / st), cz = Math.floor((F.nz - 1) / st), nv = (cx + 1) * (cz + 1), pos = new Float32Array(nv * 3), hh = new Float32Array(nv * 2), ci = []; for (let b = 0, k = 0; b <= cz; b++) for (let a = 0; a <= cx; a++, k++) { pos[k * 3] = F.x0 + (a * st + 0.5) * F.c; pos[k * 3 + 2] = F.z0 + (b * st + 0.5) * F.c; if (a < cx && b < cz) ci.push(k, k + cx + 1, k + 1, k + 1, k + cx + 1, k + cx + 2); }
-  const cg = new THREE.BufferGeometry(), ha = new THREE.BufferAttribute(hh, 2); cg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); cg.setAttribute('aH', ha); cg.setIndex(ci); add(cg, G.mat(S.VS_CORE, S.FS_CORE, { side: THREE.DoubleSide }), 2);
-  const hOf = (k, f, ph) => { const x = pos[k * 3], z = pos[k * 3 + 2]; return inEle(x, z, 0.04) ? 0 : relief(x, z, f, ph); };
+  const S = window.SHADERS, U = G.U;
+  U.uA = { value: tex.rt_a };
+  const put = (geo, mat, order) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    m.matrixAutoUpdate = false;
+    m.renderOrder = order;
+    G.scene.add(m);
+    return m;
+  };
+  const float = (L, n) => new THREE.Float32BufferAttribute(L, n);
+
+  // ---------- стеклянные полки на латунных стойках ----------
+  {
+    const P = [], N = [], M = [], I = [], X = RACK.X, [a, b] = RACK.Z, t = RACK.T;
+    const quad = (o, ex, ey, n, m) => {
+      const k = P.length / 3;
+      for (const [i, j] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+        P.push(o[0] + ex[0] * i + ey[0] * j, o[1] + ex[1] * i + ey[1] * j, o[2] + ex[2] * i + ey[2] * j);
+        N.push(...n);
+        M.push(m);
+      }
+      I.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    };
+    for (const y of RACK.Y) for (let i = 0; i < 8; i++) {      // восемь отрезков: свет считается в вершинах
+      const x = -X + i * X / 4, w = [X / 4, 0, 0];
+      quad([x, y, b], w, [0, 0, a - b], [0, 1, 0], 0);
+      quad([x, y - t, b], w, [0, t, 0], [0, 0, 1], 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', float(P, 3));
+    g.setAttribute('normal', float(N, 3));
+    g.setAttribute('aM', float(M, 1));
+    g.setIndex(I);
+    put(g, G.mat(S.VS_PROP, S.FS_GLASS, { side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), 13);
+    const brass = G.mat(S.VS_PROP, S.FS_BRASS), y0 = 0.6, y1 = RACK.Y[RACK.Y.length - 1] + 0.26;
+    for (const x of [-X + 0.015, -0.32, 0.32, X - 0.015]) {
+      const c = new THREE.CylinderGeometry(0.006, 0.006, y1 - y0, 8, 4, true).translate(x, (y0 + y1) / 2, a + 0.02);
+      c.setAttribute('aM', float(new Array(c.attributes.position.count).fill(2), 1));
+      put(c, brass, 3);
+    }
+  }
+
+  // ---------- бабочка ----------
+  const fly = (() => {
+    const P = [], T = [], I = [];
+    for (const e of [-1, 1]) {
+      const b = P.length / 3;
+      for (let j = 0; j <= 1; j++) for (let i = 0; i <= 4; i++) { P.push(e, i / 4, j); T.push(i / 4, j); }
+      for (let i = 0; i < 4; i++) I.push(b + i, b + i + 1, b + i + 6, b + i, b + i + 6, b + i + 5);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', float(P, 3));
+    g.setAttribute('uv', float(T, 2));
+    g.setIndex(I);
+    const m = put(g, G.mat(S.VS_FLY, S.FS_FLY, { side: THREE.DoubleSide, uniforms: Object.assign({}, U, { uFly: { value: new THREE.Vector4(0, -9, 0, 0) }, uFlyR: { value: new THREE.Vector3() } }) }), 16);
+    m.visible = false;
+    return m;
+  })();
+
+  // ---------- обломки стены ----------
+  const MAX = 32, bits = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1, 4, 1, 1), G.mat(S.VS_BITS, S.FS_BITS, { side: THREE.DoubleSide }), MAX);
+  bits.frustumCulled = false;
+  bits.count = 0;
+  bits.renderOrder = 3;
+  bits.setColorAt(0, new THREE.Color(1, 1, 1));
+  bits.visible = false;
+  G.scene.add(bits);
+  const mat4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), pos = new THREE.Vector3(), size = new THREE.Vector3(), col = new THREE.Color();
+
   return {
-    film: [fly, bits], desk(v) { desk.visible = !!v; }, fly(f) { fly.visible = !!f && f[6] > 0; if (!fly.visible) return; const u = fly.material.uniforms; u.uFly.value.set(f[0], f[1], f[2], 0); u.uFlyR.value.set(f[3], f[4], f[5]); },
-    bits(L) { bits.visible = L.length > 0; if (!L.length) return; bits.count = Math.min(32, L.length); L.slice(0, 32).forEach((b, k) => { bits.setMatrixAt(k, bM.compose(bP.set(...b.p), bQ.set(...b.q), bS.set(...b.s))); bits.setColorAt(k, bC.setRGB(...b.c)); }); bits.instanceMatrix.needsUpdate = true; bits.instanceColor.needsUpdate = true; },
-    pads(L) { U.uPad.value.forEach((v, k) => { const p = L[k]; if (p) { v.set(p[0], DESK.Y, p[1], p[2]); U.uPadG.value[k].x = p[3] || 0; } else v.set(0, -9, 0, 0); }); },
-    bell(n, a) { bell.visible = a > 0.01; U.uGlassA.value = a; if (n >= 0) { const M = bell.geometry.attributes.aM; if (M.getY(0) !== n) { for (let k = 0; k < M.count; k++) M.setY(k, n); M.needsUpdate = true; } } },
-    core(f0, f1, ph) { for (let k = 0; k < nv; k++) { hh[k * 2] = hOf(k, f0, ph); hh[k * 2 + 1] = hOf(k, f1, ph); } ha.needsUpdate = true; U.uMix.value = 0; }, mix(k) { U.uMix.value = k; },
-    blobs(L) { U.uBlob.value.forEach((v, k) => { const b = L[k]; if (b) v.set(b[0], b[1], b[2], b[3]); else v.w = 0; }); },
+    film: [fly, bits],
+    fly(f) {
+      fly.visible = !!f && f[6] > 0;
+      if (!fly.visible) return;
+      const u = fly.material.uniforms;
+      u.uFly.value.set(f[0], f[1], f[2], 0);
+      u.uFlyR.value.set(f[3], f[4], f[5]);
+    },
+    bits(L) {
+      bits.visible = L.length > 0;
+      if (!L.length) return;
+      bits.count = Math.min(MAX, L.length);
+      L.slice(0, MAX).forEach((b, k) => {
+        bits.setMatrixAt(k, mat4.compose(pos.set(...b.p), quat.set(...b.q), size.set(...b.s)));
+        bits.setColorAt(k, col.setRGB(...b.c));
+      });
+      bits.instanceMatrix.needsUpdate = true;
+      bits.instanceColor.needsUpdate = true;
+    },
   };
 };

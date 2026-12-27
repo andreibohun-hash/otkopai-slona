@@ -1,7 +1,7 @@
 'use strict';
 /* Звук: весь синтезом WebAudio. Фарфор — модальный (набор затухающих негармоничных тонов), щелчок стыка — короткий деревянный «тук» с нотой челесты (серия поднимает ноту), слон — пила с формантами, фоном тихий вальс, который богатеет с порядком. */
 window.makeAudio = function (log) {
-  const RND = mulberry32(5150), KEY = 'otkopai-slona.mute', AC = window.AudioContext || window.webkitAudioContext; let ac = null, out, fx, wet, music, muted = false, sfx = {}, budget = 6, gb = 3, forms = 0, duckA = 0.23, rustle = null, rusN = null, prog = 0; try { muted = localStorage.getItem(KEY) === '1'; } catch (e) { /* нет хранилища — просто со звуком */ }
+  const RND = mulberry32(5150), KEY = 'otkopai-slona.mute', AC = window.AudioContext || window.webkitAudioContext; let ac = null, out, fx, wet, music, muted = false, sfx = {}, budget = 6, gb = 3, forms = 0, duckA = 0.23, rustle = null, rusN = null, rumble = null, prog = 0; try { muted = localStorage.getItem(KEY) === '1'; } catch (e) { /* нет хранилища — просто со звуком */ }
   const rnd = (a, b) => a + RND() * (b - a), pick = (L) => L[Math.floor(RND() * L.length)];
   // ---------- заготовки: считаются при загрузке, без контекста и порциями, чтобы первое касание не ждало ----------
   const SR = 44100; function buf(d, f, ch) { const n = Math.ceil(SR * d), b = new AudioBuffer({ numberOfChannels: ch || 1, length: n, sampleRate: SR }); for (let c = 0; c < (ch || 1); c++) f(b.getChannelData(c), n); return b; }
@@ -21,7 +21,9 @@ window.makeAudio = function (log) {
     if (ac || !AC) return; prep(1e9); ac = new AC({ latencyHint: 'interactive' }); out = ac.createGain(); out.gain.value = muted ? 0 : 0.9; const cmp = ac.createDynamicsCompressor(); cmp.threshold.value = -16; cmp.ratio.value = 5; cmp.attack.value = 0.004; cmp.release.value = 0.16; out.connect(cmp); { const lim = ac.createWaveShaper(), c = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = (i / 512 - 1) * 2, a = Math.abs(x); c[i] = Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.36 * Math.tanh((a - 0.6) / 0.36)); } lim.curve = c; const g = ac.createGain(); g.gain.value = 0.5; cmp.connect(g); g.connect(lim); lim.connect(ac.destination); }      // мягкий предел: пики заставки и победы не хрипят
     fx = ac.createGain(); fx.connect(out); const cv = ac.createConvolver(), ir = ac.createBuffer(2, sfx.ir.length, ac.sampleRate); for (let c = 0; c < 2; c++) ir.copyToChannel(sfx.ir.getChannelData(c), c); cv.buffer = ir; wet = ac.createGain(); wet.gain.value = 0.34; wet.connect(cv); cv.connect(out); fx.connect(wet); music = ac.createGain(); music.gain.value = 0.0; music.connect(out); const mw = ac.createGain(); mw.gain.value = 0.8; music.connect(mw); mw.connect(cv); music.gain.linearRampToValueAtTime(0.23, ac.currentTime + 4);
     // шорох кучи: тихая петля, громкость ведёт число падающих осколков
-    rusN = ac.createBufferSource(); rusN.buffer = sfx.noise; rusN.loop = true; const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 0.7; rustle = ac.createGain(); rustle.gain.value = 0; rusN.connect(bp); bp.connect(rustle); rustle.connect(fx); rusN.start(); nextBar = ac.currentTime + 0.6;
+    rusN = ac.createBufferSource(); rusN.buffer = sfx.noise; rusN.loop = true; const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 5200; bp.Q.value = 0.7; rustle = ac.createGain(); rustle.gain.value = 0; rusN.connect(bp); bp.connect(rustle); rustle.connect(fx); rusN.start();
+    // гул лавины: тот же шум, но только низ — чувствуется вес горы
+    const deep = ac.createBufferSource(), l1 = ac.createBiquadFilter(), l2 = ac.createBiquadFilter(); deep.buffer = sfx.noise; deep.loop = true; deep.playbackRate.value = 0.5; for (const l of [l1, l2]) { l.type = 'lowpass'; l.frequency.value = 95; l.Q.value = 0.9; } rumble = ac.createGain(); rumble.gain.value = 0; deep.connect(l1); l1.connect(l2); l2.connect(rumble); rumble.connect(out); deep.start(); nextBar = ac.currentTime + 0.6;
   }
   function one(b, g, rate, pan, when, dst) { if (!ac || !b) return; const s = ac.createBufferSource(), v = ac.createGain(); s.buffer = b; s.playbackRate.value = rate || 1; v.gain.value = g; s.connect(v); if (pan && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); v.connect(p); p.connect(dst || fx); } else v.connect(dst || fx); s.start(when || 0); }
   // ноты: одна заготовка на четыре полутона и три длительности, точная высота — скоростью проигрывания
@@ -35,7 +37,7 @@ window.makeAudio = function (log) {
   // дребезг полок: n ударов за d секунд, гуще в начале
   function rattle(n, d, g, from) { const now = ac.currentTime + (from || 0); for (let k = 0; k < n; k++) { const u = Math.pow(RND(), 1.8); one(pick(k % 5 ? sfx.tiny : sfx.mid), g * rnd(0.4, 1) * (1 - 0.7 * u), rnd(0.85, 1.25), rnd(-0.7, 0.7), now + u * d); } }
   let cb = 0; function film(e) {
-    const now = ac.currentTime, k = e.k; if (k === 'start') { nextBar = now + 0.06; bar = 0; }
+    const now = ac.currentTime, k = e.k; if (k === 'start') { if (e.full) { nextBar = now + 0.06; bar = 0; } }
     else if (k === 'step') { one(sfx.boom, 0.30 + 0.55 * e.a, 0.82, 0); rattle(4 + Math.round(16 * e.a), 0.45, 0.05 + 0.13 * e.a, 0.03); }
     else if (k === 'crash') { one(sfx.boom, 0.85, 0.7, 0); one(sfx.boom, 0.5, 1.15, 0.2, now + 0.05); breath(0.7, 1500, 180, 0.75); for (let i = 0; i < 16; i++) one(pick(sfx.snap), rnd(0.3, 0.75), rnd(0.22, 0.55), rnd(-0.6, 0.6), now + Math.pow(RND(), 1.6) * 0.5); for (let i = 0; i < 12; i++) one(sfx.velvet, rnd(0.2, 0.5), rnd(0.8, 1.7), rnd(-0.6, 0.6), now + 0.25 + RND() * 0.9); rattle(10, 0.8, 0.10); trumpet(330, 560, 0.75, 0.30); }
     else if (k === 'hoof') { one(sfx.boom, 0.85, 0.95, 0); one(sfx.velvet, 0.5, 1.2, 0, now + 0.05); rattle(5, 0.25, 0.09, 0.03); }
@@ -48,10 +50,13 @@ window.makeAudio = function (log) {
     else if (k === 'hat') { one(sfx.velvet, 0.5, 1.35, 0); one(pick(sfx.big), 0.28, 1.25, 0); note(74, 0.22, 1.1, now + 0.02, fx); one(pick(sfx.mid), 0.12, 1.1, 0, now + 0.16); }
     else if (k === 'creak') { for (let i = 0; i < 9; i++) one(pick(sfx.snap), 0.30 + 0.05 * i, 0.26 + 0.03 * i, rnd(-0.6, 0.6), now + 0.24 * Math.pow(i / 9, 0.7)); }
     else if (k === 'fall') { cb = 14; one(sfx.boom, 1.0, 0.6, 0); one(sfx.boom, 0.6, 0.9, 0.3, now + 0.3); one(sfx.boom, 0.7, 0.75, -0.3, now + 0.75); breath(1.7, 260, 1500, 0.45); }
-    else if (k === 'smash') { const n = Math.min(5, 1 + Math.floor(e.n / 2)); for (let i = 0; i < n && cb >= 1; i++) { cb--; const h = RND(); one(pick(h < 0.36 ? sfx.big : h < 0.75 ? sfx.mid : sfx.tiny), rnd(0.18, 0.46), rnd(0.62, 1.25), Math.max(-0.8, Math.min(0.8, (e.x || 0) * 0.9 + rnd(-0.4, 0.4))), now + RND() * 0.03); } if (RND() < 0.10) one(sfx.boom, 0.35, rnd(0.9, 1.4), rnd(-0.4, 0.4)); }
+    else if (k === 'spill') { if (cb >= 2 && RND() < 0.5) { cb--; one(pick(sfx.mid), rnd(0.12, 0.26), rnd(0.6, 1.1), e.x * 0.6, now + RND() * 0.04); } }
+    else if (k === 'smash') { const n = Math.min(5, 1 + Math.floor(e.n / 2)); for (let i = 0; i < n && cb >= 1; i++) { cb--; const h = RND(); one(pick(h < 0.36 ? sfx.big : h < 0.75 ? sfx.mid : sfx.tiny), rnd(0.18, 0.42), rnd(0.62, 1.25), Math.max(-0.8, Math.min(0.8, (e.x || 0) * 0.9 + rnd(-0.4, 0.4))), now + RND() * 0.03); } if (RND() < 0.10) one(sfx.boom, 0.35, rnd(0.9, 1.4), rnd(-0.4, 0.4)); }
+    else if (k === 'row') { one(sfx.boom, 0.55 + 0.05 * e.row, 0.95 - 0.05 * e.row, rnd(-0.3, 0.3)); rattle(10, 0.35, 0.14); one(pick(sfx.snap), 0.5, 0.3, 0); }      // срывается ещё одна полка
+    else if (k === 'still') { one(sfx.boom, 0.75, 0.6, 0); one(pick(sfx.mid), 0.2, 0.9, 0.35, now + 0.32); [0.62, 0.80, 0.93, 1.02, 1.08, 1.13].forEach((t, i) => one(pick(sfx.tiny), 0.16 - 0.02 * i, 1.1, 0.4, now + t)); }      // тишина, и докатывается последняя чашка
+    else if (k === 'fly') { breath(0.4, 500, 1800, 0.10); note(81, 0.22, 1.7, now + 0.45, fx, -0.4); note(86, 0.22, 2.4, now + 0.55, fx, -0.4); }
     else if (k === 'open') { for (const t of [0.15, 0.55, 0.72, 1.25]) one(pick(sfx.tiny), rnd(0.10, 0.2), rnd(0.8, 1.1), rnd(-0.5, 0.5), now + t); }
-    else if (k === 'name') { one(sfx.boom, 0.7, 1.3, 0); one(sfx.velvet, 0.5, 1, 0, now + 0.2); [62, 69, 74, 78, 81, 86, 90].forEach((n, i) => note(n, 0.26, 2.4, now + 0.03 + i * 0.035, fx, (i - 3) * 0.1)); }
-    if (log && k !== 'smash') log('sound', { id: 'intro.' + k });
+    if (log && k !== 'smash' && k !== 'spill') log('sound', { id: 'intro.' + k });
   }
   // ---------- вальс ----------
   const CH = [[50, 57, 62, 66], [47, 54, 59, 62], [43, 50, 59, 62], [45, 52, 57, 61], [50, 57, 62, 66], [42, 49, 57, 61], [43, 50, 59, 62], [45, 52, 57, 61], [47, 54, 59, 62], [43, 50, 59, 62], [50, 57, 62, 66], [45, 52, 57, 61], [43, 50, 59, 62], [40, 52, 55, 59], [45, 52, 55, 61], [50, 57, 62, 66]], MEL = [[78, 0, 81], [74, 76, 78], [83, 0, 81], [76, 0, 0], [78, 81, 86], [85, 0, 81], [83, 81, 79], [81, 0, 0], [78, 0, 74], [71, 74, 79], [78, 0, 76], [73, 76, 81], [83, 0, 86], [79, 78, 76], [73, 0, 76], [74, 0, 0]];
@@ -64,30 +69,37 @@ window.makeAudio = function (log) {
     wake() { init(); if (ac && ac.state !== 'running') ac.resume().catch(() => {}); }, sleep() { if (ac && ac.state === 'running') ac.suspend().catch(() => {}); },
     mute(v) { muted = v; try { localStorage.setItem(KEY, v ? '1' : '0'); } catch (e) { /* приватный режим */ } if (out) out.gain.linearRampToValueAtTime(v ? 0 : 0.9, ac.currentTime + 0.12); },
     tick(dt, W) {
-      if (!ac) return; const song = W.film && W.film.on ? W.film.song : -1; budget = Math.min(9, budget + dt * 24); gb = Math.min(3, gb + dt * 15); cb = Math.min(14, cb + dt * 46); prog = W.over === 'win' || song > 0 ? 1 : W.S.g / W.L.K; const mv = W.acts() * 0.00004 + W.jobs() * 0.00022; rustle.gain.linearRampToValueAtTime(Math.min(0.075, mv), ac.currentTime + 0.08);
-      // пока гремит гора или летит узор, вальс уступает место
-      const duck = song === 0 ? 0 : song > 0 ? 0.30 * song : W.jobs() || W.acts() > 400 ? 0.09 : 0.23; if (duck !== duckA) { duckA = duck; music.gain.cancelScheduledValues(ac.currentTime); music.gain.setTargetAtTime(duck, ac.currentTime, duck === 0 ? 0.03 : duck < 0.2 || song > 0 ? 0.15 : 0.9); } if (song !== 0) waltz();
+      if (!ac) return;
+      const F = W.film && W.film.on ? W.film : null, song = F ? F.song : -1, now = ac.currentTime, moving = W.acts();
+      budget = Math.min(9, budget + dt * 24);
+      cb = Math.min(14, cb + dt * 46);
+      prog = W.over === 'win' || song > 0 ? 1 : W.g.done / W.g.all;
+      // шорох и гул ведёт число половинок, которые сейчас едут; в заставке — сама лавина
+      rustle.gain.linearRampToValueAtTime(Math.min(0.075, moving * 0.0006 + (F ? F.roar * 0.07 : 0)), now + 0.08);
+      rumble.gain.linearRampToValueAtTime(F ? F.roar * 1.5 : Math.min(1.1, Math.max(0, moving - 14) * 0.016) + (W.g.wave.length ? 0.5 : 0), now + 0.12);
+      // пока гремит гора, вальс уступает место
+      const duck = song === 0 ? 0 : song > 0 ? 0.30 * song : W.sneezing || moving > 40 ? 0.09 : 0.23;
+      if (duck !== duckA) {
+        duckA = duck;
+        music.gain.cancelScheduledValues(now);
+        music.gain.setTargetAtTime(duck, now, duck === 0 ? 0.03 : duck < 0.2 || song > 0 ? 0.15 : 0.9);
+      }
+      if (song !== 0) waltz();
     },
     ev(e, W, p) {
       if (!ac) return; const now = ac.currentTime, say = (id, x) => { if (log) log('sound', Object.assign({ id }, x)); };
-      if (e.e === 'film') film(e); else if (e.e === 'take') { one(pick(sfx.tiny), 0.30, rnd(0.8, 0.95), p); note(66 + (e.fit ? 7 : 0), 0.12, 0.7, 0, fx, p); }
-      else if (e.e === 'set') { one(sfx.velvet, 0.55, 1, p * 0.5); one(pick(sfx.big), 0.20, rnd(0.9, 1.05), p * 0.5, now + 0.012); }
+      if (e.e === 'film') film(e); else if (e.e === 'take') { one(pick(sfx.tiny), 0.30, rnd(0.8, 0.95), p); note(66, 0.12, 0.7, 0, fx, p); }
       else if (e.e === 'click') {      // стык: «тук», фарфор и нота; каждый следующий щелчок серии выше
-        const k = Math.max(0, e.streak - 1), n = PENTA[k < PENTA.length ? k : PENTA.length - 1 - (k % 4)]; one(pick(sfx.snap), 0.75, 1 + 0.02 * Math.min(k, 10), p * 0.4); one(pick(sfx.big), 0.24, 1.45, p * 0.4, now + 0.006); note(n, 0.34, 1.6, now + 0.012, fx, p * 0.4); note(n + 12, 0.11, 1.1, now + 0.06, fx, p * 0.4); if (e.merge) { one(pick(sfx.snap), 0.6, 0.86, p * 0.4, now + 0.075); note(n + 7, 0.18, 1.1, now + 0.09, fx, p * 0.4); } say('click', { streak: e.streak });
-      } else if (e.e === 'open') { one(pick(sfx.tiny), 0.16, 1.25, p); note(86, 0.07, 0.7, now + 0.02, fx, p); } else if (e.e === 'drop') one(pick(sfx.mid), 0.16, rnd(0.8, 1), p); else if (e.e === 'back') breath(0.22, 1400, 700, 0.05); else if (e.e === 'tap') one(pick(sfx.tiny), 0.25, 1.1, p);
-      else if (e.e === 'blocked' || e.e === 'full') { one(sfx.velvet, 0.5, 0.8, 0); one(sfx.big[0], 0.14, 0.62, -0.1); one(sfx.big[0], 0.10, 0.55, 0.1, now + 0.09); say(e.e); }
-      else if (e.e === 'done') { [62, 69, 74, 78, 81, 86, 90, 93].forEach((n, k) => note(n, 0.30, 2.4, now + 0.04 + k * 0.052, fx, (k - 4) * 0.1)); say('done'); }
-      else if (e.e === 'wake') { breath(0.75, 240, 2600, 0.42); one(sfx.boom, 0.35, 1.5, 0, now + 0.28); forms = 0; say('vzhuh'); }
-      else if (e.e === 'lift') { if (budget >= 1) { budget--; one(pick(sfx.tiny), rnd(0.14, 0.30), rnd(0.8, 1.2), p); } }
-      else if (e.e === 'form') { forms++; if (gb >= 1) { gb--; const k = Math.min(PENTA.length - 1, Math.floor(forms / 18)); note(PENTA[k] + (forms % 3 ? 0 : 12), 0.13, 0.7, 0, fx, p); one(pick(sfx.mid), 0.12, rnd(1.0, 1.3), p); } }
-      else if (e.e === 'shelf') { if (budget >= 3) { budget -= 1; one(pick(sfx.mid), rnd(0.10, 0.18), rnd(0.8, 1.05), p * 0.7); } }
-      else if (e.e === 'hero') { note(86, 0.26, 2.4, 0, fx, p); note(98, 0.12, 1.7, now + 0.05, fx, p); one(pick(sfx.big), 0.22, 1.1, p); }
-      else if (e.e === 'sink') { one(sfx.boom, 0.75, 1, 0); breath(0.8, 700, 180, 0.30); for (let k = 0; k < 22; k++) one(pick(k % 3 ? sfx.mid : sfx.big), rnd(0.06, 0.2), rnd(0.7, 1.2), rnd(-0.8, 0.8), now + 0.08 + RND() * 0.75); say('sink'); }
-      else if (e.e === 'rain') { breath(1.3, 300, 1500, 0.20); say('rain'); }
+        const k = Math.max(0, e.streak - 1), n = PENTA[k < PENTA.length ? k : PENTA.length - 1 - (k % 4)]; one(pick(sfx.snap), 0.75, 1 + 0.02 * Math.min(k, 10), p * 0.4); one(pick(sfx.big), 0.24, 1.45, p * 0.4, now + 0.006); note(n, 0.34, 1.6, now + 0.012, fx, p * 0.4); note(n + 12, 0.11, 1.1, now + 0.06, fx, p * 0.4); say('click', { streak: e.streak });
+      } else if (e.e === 'drop') one(pick(sfx.mid), 0.16, rnd(0.8, 1), p);
+      else if (e.e === 'nope') { one(sfx.velvet, 0.4, 0.8, p); one(sfx.big[0], 0.10, 0.62, p); }
+      else if (e.e === 'shelf') { one(pick(sfx.mid), rnd(0.12, 0.2), rnd(0.8, 1.05), p * 0.7); note(86, 0.10, 1.1, now + 0.03, fx, p); }
+      else if (e.e === 'sneeze') { one(sfx.boom, 0.9, 0.7, 0); one(sfx.boom, 0.6, 1, 0.2, now + 0.22); breath(1.6, 300, 1500, 0.24); say('avalanche'); }
+      else if (e.e === 'tide') { [98, 95, 93, 90, 88, 86, 83, 81, 78, 76, 74].forEach((n, k) => note(n, 0.10 + 0.012 * k, 1.6, now + k * 0.09, fx, 0.5 - k * 0.09)); say('tide'); }      // море отступает: перезвон сбегает вниз
+      else if (e.e === 'glove') { [74, 78, 81, 86, 90].forEach((n, k) => note(n, 0.26, 1.7, now + k * 0.045, fx, (k - 2) * 0.15)); say('glove'); }
       else if (e.e === 'patter') { const n = Math.min(e.big ? 4 : 2, Math.ceil(e.n / 14)); for (let k = 0; k < n && budget >= 0.6; k++) { budget -= 0.6; one(pick(RND() < 0.25 ? sfx.big : RND() < 0.6 ? sfx.mid : sfx.tiny), rnd(0.08, e.big ? 0.32 : 0.16), rnd(0.65, 1.25), rnd(-0.8, 0.8), now + RND() * 0.03); } if (e.big && e.n > 20 && RND() < 0.14) one(sfx.boom, 0.28, rnd(0.9, 1.3), 0); }
       else if (e.e === 'win') { [50, 57, 62, 66, 69, 74, 78, 81, 86, 90, 93].forEach((n, k) => note(n, 0.4, 2.4, now + 0.25 + k * 0.10, fx, (k - 5) * 0.08)); [74, 78, 81, 86].forEach((n) => note(n, 0.24, 2.4, now + 1.5, fx)); say('win'); }
-      else if (e.e === 'lose') { hum(212, 196, 0.5, 0.14); setTimeout(() => hum(186, 118, 0.9, 0.14), 420); say('lose'); }
-      else if (e.e === 'stand') { one(sfx.boom, 0.4, 2, 0); [66, 74, 81].forEach((n, k) => note(n, 0.24, 1.7, now + 0.05 + k * 0.07, fx)); } else if (e.e === 'hint') { note(78, 0.2, 1.1, 0, fx, 0.4); note(83, 0.2, 1.1, now + 0.1, fx, 0.4); }
+      else if (e.e === 'hint') { note(78, 0.2, 1.1, 0, fx, 0.4); note(83, 0.2, 1.1, now + 0.1, fx, 0.4); }
     },
     trumpet: (soft) => trumpet(soft ? 300 : 260, soft ? 390 : 470, soft ? 0.5 : 1.0, soft ? 0.12 : 0.3), sigh() { hum(190, 118, 1.1, 0.12); breath(1.1, 900, 420, 0.08); }, shy() { hum(236, 205, 0.45, 0.10); }, sneeze() { breath(0.8, 500, 2200, 0.3); setTimeout(() => { if (!ac) return; breath(0.35, 3200, 700, 1.0); trumpet(420, 620, 0.32, 0.35); }, 850); }, blow() { breath(0.5, 1500, 500, 0.35); }, clatter() { if (ac) for (let k = 0; k < 26; k++) one(pick(k % 4 ? sfx.mid : sfx.big), rnd(0.08, 0.3), rnd(0.7, 1.3), rnd(-0.9, 0.9), ac.currentTime + 0.02 + Math.pow(RND(), 1.7) * 1.1); },
     click() { if (ac) one(pick(sfx.mid), 0.14, 1.3, 0); }, no() { if (ac) { one(sfx.big[0], 0.12, 0.6, 0); } },

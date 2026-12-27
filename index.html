@@ -8,11 +8,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Откопай слона</title>
-<meta name="description" content="Слон завален разбитой посудой по самые глаза. Собери образец — и весь этот узор сам вылетит из горы, склеится и встанет в витрину.">
+<meta name="description" content="Слон чихнул — и вся лавка посуды рухнула на него. Найди каждой половинке её пару, склей золотом и разбери огромную гору.">
 <!-- превью ссылки в мессенджерах: картинка нужна с полным адресом -->
 <meta property="og:type" content="website">
 <meta property="og:title" content="Откопай слона">
-<meta property="og:description" content="Собери разбитую посуду и освободи слона из-под огромной горы осколков.">
+<meta property="og:description" content="Гора разбитой посуды: найди каждой половинке её пару, склей золотом и освободи слона.">
 <meta property="og:url" content="https://andreibohun-hash.github.io/otkopai-slona/">
 <meta property="og:image" content="https://andreibohun-hash.github.io/otkopai-slona/assets/cover.jpg">
 <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
 </head>
 <body>
 <div id="frame">
-  <canvas id="c" aria-label="Гора посуды, слон и прилавок"></canvas>
+  <canvas id="c" aria-label="Гора разбитой посуды, слон и полки"></canvas>
   <div id="vig"></div>
   <div id="ui"></div>
 </div>
@@ -35,13 +35,14 @@ addEventListener('error', function (e) { if (!window.OTKOPAI_SLONA && e.message)
 </script>
 <script src="vendor/three.js"></script>
 <script src="src/core.js"></script>
+<script src="src/heap.js"></script>
 <script src="src/shaders.js"></script>
 <script src="src/light.js"></script>
 <script src="src/room.js"></script>
 <script src="src/props.js"></script>
 <script src="src/gfx.js"></script>
 <script src="src/play.js"></script>
-<script src="src/intro.js"></script>
+<script src="src/film.js"></script>
 <script src="src/slon.js"></script>
 <script src="src/audio.js"></script>
 <script src="src/ui.js"></script>

@@ -1,104 +1,463 @@
 'use strict';
-/* Запуск, такт, ввод, обучение, сейв, проверочный хук window.OTKOPAI_SLONA. Правила — core.js, движение — play.js, картинка — gfx.js, экраны — ui.js */
+/* Запуск, такт, ввод, сохранение, проверочный хук window.OTKOPAI_SLONA.
+   Правила — core.js и heap.js, мир уровня — play.js, заставка — film.js, картинка — gfx.js, экраны — ui.js. */
 (function () {
-  const VER = '0.2', KEY = 'otkopai-slona.v1', canvas = document.getElementById('c'), frame = document.getElementById('frame'), Q = new URLSearchParams(location.search), T00 = performance.now(); let W, G, A, UI, SL, ROOM, PR, D, kit, I = null, mode = 'load', last = 0, hold = false, runs = 0, idle = 0;
-  const glog = (kind, name, info) => { if (glog.on) console.log('[game] ' + JSON.stringify({ t: +((performance.now() - T00) / 1000).toFixed(2), kind, name, info: info === undefined ? '' : info })); }; glog.on = !Q.has('quiet');
-  const SAVE = Object.assign({ level: 1, unlockAll: false, best: {}, seen: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })()), save = () => { try { localStorage.setItem(KEY, JSON.stringify(SAVE)); } catch (e) { /* приватный режим: играем без сейва */ } };
-  const again = async (f) => { for (let i = 1; ; i++) { try { return await f(); } catch (e) { if (i > 3 || e.gone) throw e; await new Promise((r) => setTimeout(r, 400 * i * i)); } } };
-  const file = (p) => again(async () => { const r = await fetch('assets/' + p); if (!r.ok) throw Object.assign(new Error(p + ' ' + r.status), { gone: r.status < 500 && r.status !== 429 }); return r; }), json = (p) => file(p).then((r) => r.json()), bytes = (p) => file(p).then((r) => r.arrayBuffer()), image = (p) => again(async () => { const im = new Image(); im.src = 'assets/' + p; await im.decode(); return im; });
+  const VER = '0.3', KEY = 'otkopai-slona.v2', NOW = KEY + '.now', T0 = performance.now(), Q = new URLSearchParams(location.search);
+  const canvas = document.getElementById('c'), frame = document.getElementById('frame');
+  let RAPIER, W, G, A, UI, SL, ROOM, PR, F = null, after = null, mode = 'load', last = 0, hold = false, rung = 0;
+
+  const glog = (kind, name, info) => {
+    if (glog.on) console.log('[game] ' + JSON.stringify({ t: +((performance.now() - T0) / 1000).toFixed(2), kind, name, info: info === undefined ? '' : info }));
+  };
+  glog.on = !Q.has('quiet');
+
+  // ---------- сохранение: прогресс отдельно, начатый уровень отдельно ----------
+  const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
+  const write = (key, v) => { try { if (v) localStorage.setItem(key, JSON.stringify(v)); else localStorage.removeItem(key); } catch (e) { /* приватный режим: играем без сохранения */ } };
+  const SAVE = Object.assign({ level: 1, now: 1, best: {}, seen: {}, unlockAll: false }, read(KEY)), save = () => write(KEY, SAVE);
+  // телефон не успевает — картинка чуть мягче и сетки проще, зато ровно: [точек экрана на точку, во сколько раз грубее]
+  const LADDER = [[2, 1], [1.7, 1.3], [1.5, 1.7], [1.25, 2.2], [1.1, 2.8]];
+  rung = clamp((SAVE.rung || 0) - 1, 0, LADDER.length - 1);      // при новом запуске даём шанс на ступень лучше
+  let keepT = 0;
+  function keep(force) {      // раз в четыре секунды и при уходе со страницы: где лежит каждая половинка
+    if (!W || !W.g || W.film || W.over || mode === 'load') return;
+    if (force || (performance.now() > keepT && W.quiet())) { keepT = performance.now() + 4000; write(NOW, W.pack()); }
+  }
 
   // ---------- загрузка ----------
-  // всё тяжёлое качается сразу, а не по очереди: загрузчики комнаты и слона забирают начатое через AHEAD, повтор после сбоя идёт обычным fetch
-  const HEAVY = ['room.json', 'room_vol.bin', 'room_env.webp', 'room.bin', 'room_lm_a.webp', 'room_lm_b.webp', 'elephant.glb', ...['rt_a', 'rt_n', 'props_a', 'props_n', 'parquet_a', 'parquet_n', 'rug_a', 'weave_n', 'view_n', 'view_s', 'crumbs'].map((n) => `tex/${n}.webp`)];
-  function ahead() { const P = new Map(); window.AHEAD = (p) => { const q = P.get(p); P.delete(p); return q || fetch(p); }; for (const f of HEAVY) { const q = fetch('assets/' + f); q.catch(() => { /* повторит загрузчик */ }); P.set('assets/' + f, q); } }
+  const again = async (f) => {      // сбой сети — ещё три попытки
+    for (let i = 1; ; i++) try { return await f(); } catch (e) {
+      if (i > 3 || e.gone) throw e;
+      await new Promise((r) => setTimeout(r, 400 * i * i));
+    }
+  };
+  const file = (p) => again(async () => {
+    const r = await fetch('assets/' + p);
+    if (!r.ok) throw Object.assign(new Error(p + ' ' + r.status), { gone: r.status < 500 && r.status !== 429 });
+    return r;
+  });
+  const json = (p) => file(p).then((r) => r.json()), bytes = (p) => file(p).then((r) => r.arrayBuffer());
+  const image = (p) => again(async () => { const im = new Image(); im.src = 'assets/' + p; await im.decode(); return im; });
+  // всё тяжёлое качается сразу, а не по очереди: загрузчики комнаты и слона забирают начатое через AHEAD
+  const HEAVY = ['room.json', 'room_vol.bin', 'room_env.webp', 'room.bin', 'room_lm_a.webp', 'room_lm_b.webp', ...['rt_a', 'rt_n', 'props_a', 'props_n', 'parquet_a', 'parquet_n', 'rug_a', 'weave_n', 'view_n', 'view_s', 'crumbs'].map((n) => `tex/${n}.webp`)];
+  function ahead() {
+    const P = new Map();
+    window.AHEAD = (p) => { const q = P.get(p); P.delete(p); return q || fetch(p); };
+    for (const f of HEAVY) {
+      const q = fetch('assets/' + f);
+      q.catch(() => { /* повторит загрузчик */ });
+      P.set('assets/' + f, q);
+    }
+  }
+  const heaps = new Map(), heapOf = (id) => {
+    if (!heaps.has(id)) { const p = json(`heaps/${id}.json`); p.catch(() => heaps.delete(id)); heaps.set(id, p); }
+    return heaps.get(id);
+  };
   async function boot() {
-    ahead(); let done = 0, all = 0; const tr = (p) => { all++; return p.then((v) => { done++; if (UI) UI.load(done / all * 0.92); return v; }); };
-    A = window.makeAudio((n, i) => glog('sound', n, i)); UI = window.makeUI(act, SAVE); (async () => { while (A.prep(10)) await new Promise((r) => setTimeout(r, 4)); })();
-    const [svc, meta, seams, sidx, bin, ...skins] = await Promise.all([tr(json('svc.json')), tr(json('crockery.json')), tr(json('seams.json')), tr(bytes('seams.bin')), tr(bytes('crockery.bin')), ...Array.from({ length: 12 }, (_, k) => tr(image(`svc_${String(k).padStart(2, '0')}.webp`))), tr(document.fonts.load('40px Yeseva', 'Слон'))]); skins.length = 12;
-    D = { svc, meta, seams, seamIdx: new Uint16Array(sidx), bin, skins }; kit = makeKit(meta.shapes, seams, { pos: new Float32Array(bin, 0, meta.verts * 3), nor: new Int8Array(bin, meta.verts * 20, meta.verts * 4) }); if (!document.createElement('canvas').getContext('webgl2')) throw new Error('нужен WebGL 2');
-    const rn = window.makeRenderer(THREE, canvas); await tr(window.LIGHT.load(THREE, rn)); G = window.makeGfx(THREE, rn, D, kit); ROOM = window.makeRoom(THREE, rn, G.U); await tr(ROOM.ready); G.scene.add(ROOM.group); PR = window.makeProps(THREE, G, ROOM.tex); SL = window.makeSlon(THREE, G, A); await tr(again(() => SL.load('assets/elephant.glb'))); SL.place([0, -2.2]); SL.reset();
-    W = window.makePlay(kit, D); size(); lights(9, true); await level(SAVE.level, false); W.jumpView('title'); if (!SAVE.seen.intro) dress(); W.dust = W.dustT = 0; for (let k = 0; k < 3; k++) { tick(1 / 60); await new Promise((r) => requestAnimationFrame(r)); } G.warm([ROOM.group, SL.group, SL.blot, ...PR.film]); UI.load(1); mode = 'title'; UI.title(SAVE.level); glog('screen', 'title'); last = performance.now(); requestAnimationFrame(loop); setInterval(() => { if (!hold && !document.hidden && performance.now() - last > 250) loop(performance.now(), true); }, 250); window.OTKOPAI_SLONA.ready = true; hash();
+    let done = 0, all = 0;
+    const part = (p) => { all++; return p.then((v) => { done++; UI.load(done / all * 0.92); return v; }); };
+    ahead();
+    A = window.makeAudio((n, i) => glog('sound', n, i));
+    UI = window.makeUI(act, SAVE);
+    (async () => { while (A.prep(10)) await new Promise((r) => setTimeout(r, 4)); })();
+    const engine = part(again(() => import('../vendor/rapier.js')).then(async (m) => { await m.default.init(); return m.default; }));
+    heapOf(levelOf(SAVE.now).heap);
+    const [svc, meta, bin, body, ...skins] = await Promise.all([
+      part(json('svc.json')), part(json('crockery.json')), part(bytes('crockery.bin')), part(bytes('elephant.glb')),
+      ...Array.from({ length: CFG.SKINS }, (_, k) => part(image(`svc_${String(k).padStart(2, '0')}.webp`))),
+      part(document.fonts.load('40px Yeseva', 'Слон')),
+    ]);
+    skins.length = CFG.SKINS;
+    if (!document.createElement('canvas').getContext('webgl2')) throw new Error('нужен WebGL 2');
+    const kit = makeKit(meta.shapes, { pos: new Float32Array(bin, 0, meta.verts * 3) }), renderer = window.makeRenderer(THREE, canvas);
+    await part(window.LIGHT.load(THREE, renderer));
+    G = window.makeGfx(THREE, renderer, { svc, meta, bin, skins }, kit);
+    ROOM = window.makeRoom(THREE, renderer, G.U);
+    await part(ROOM.ready);
+    G.scene.add(ROOM.group);
+    PR = window.makeProps(THREE, G, ROOM.tex);
+    SL = window.makeSlon(THREE, G, A);
+    await part(SL.load(body));
+    SL.place([0, -2.2]);
+    SL.reset();
+    RAPIER = await engine;
+    W = window.makePlay(RAPIER, kit, elephantMesh(body));
+    size();
+    lights(9, true);
+    await toTitle(SAVE.now, read(NOW));
+    for (let k = 0; k < 3; k++) { tick(1 / 60); await new Promise((r) => requestAnimationFrame(r)); }
+    G.warm([ROOM.group, SL.group, SL.blot, ...PR.film]);
+    UI.load(1);
+    UI.ready();
+    last = performance.now();
+    requestAnimationFrame(loop);
+    setInterval(() => { if (!hold && !document.hidden && performance.now() - last > 250) loop(performance.now(), true); }, 250);      // окно в фоне браузера: кадров нет, а время идёт
+    window.OTKOPAI_SLONA.ready = true;
+    hash();
   }
-  function size() { const r = frame.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (!w || !h) return; W.cam.asp = w / h; W.px = w; W.py = h; G.resize(w, h, Math.min(2, capR)); if (mode !== 'load') W.view(viewOf(), 9); UI && UI.fit(w, h); }
-  const viewOf = () => (mode === 'title' ? 'title' : W.over === 'win' ? 'win' : W.over === 'lose' ? 'lose' : 'work');
+  function size() {
+    const r = frame.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height);
+    if (!w || !h) return;
+    W.cam.asp = w / h;
+    W.px = w;
+    W.py = h;
+    if (W.g) { W.g.cam.asp = w / h; W.g.eye(0, true); }
+    G.resize(w, h, ...LADDER[rung]);
+    UI.fit(w, h);
+  }
 
-  // ---------- заставка первого запуска (src/intro.js) ----------
-  const dress = () => { I = window.makeIntro(W); };      // полки полны, слона и горы ещё нет
-  function movie() { if (!I) dress(); W.jumpView('title'); mode = 'film'; W.mode = 'film'; UI.film(true); I.start(); glog('screen', 'intro'); }
-  function movieEnd() { I = null; SAVE.seen.intro = 1; save(); UI.film(false); if (SL.act.n === 'hide') SL.start(); glog('event', 'intro.end'); play(W.n, false, true); }
   // ---------- уровень ----------
-  async function level(n, rain) { I = null; W.film = null; const L = W.load(n); G.setWorld(W); W.S.n = 0; UI.level(L, L.things.map((t) => G.thumb(t.h, t.skin))); W.mode = rain === undefined ? 'play' : W.mode; glog('event', 'level.load', `n=${n} K=${L.K} N=${L.N} кусков=${L.P.length} осколков=${W.M}`); }
-  function play(n, rain, seen) {      // rain — гора сыплется с полок; без него она уже стоит (титул); seen — только что кончилась заставка: камера и слон уже на местах
-    if (rain || W.n !== n) { W.wholes.length = 0; level(n); } else if (I && !seen) { I = null; W.film = null; W.settle(); } mode = 'play'; W.mode = 'play'; UI.play(true); idle = 0; told = {}; if (rain) { W.jumpView('wide'); W.rain(); SL.play('sneeze', true); W.at(PLAY.RAIN + 0.35, () => { W.view('work', 4.4); W.dustT = 1; }); } else if (seen) { W.jumpView('work'); W.dustT = 1; W.busy = W.t + 0.1; } else { W.view('work', 4.0); W.at(0.25, () => { W.dustT = 1; SL.start(); }); W.busy = W.t + 0.9; } W.at(rain ? PLAY.RAIN + 1.3 : 1.0, () => { if (W.L.lock) ever('bell', 'Колпак откроется после первого узора', 4); else if (specOf(n).twin) ever('twin', 'Две вещи одного узора — не перепутай', 4); else if (W.L.hard === 2) UI.say('Трудный уровень', 2.4); }); glog('screen', 'play', 'level=' + n); glog('event', 'level.start', n);
+  async function level(n, past) {
+    const L = levelOf(n), heap = await heapOf(L.heap);
+    F = W.film = null;
+    W.load(n, heap, past && past.n === n && past.heap === L.heap ? past : null);
+    G.setWorld(W);
+    UI.level(W);
+    SAVE.now = n;
+    save();
+    glog('event', 'level.load', `n=${n} гора=${L.heap} пар=${W.g.left}`);
+  }
+  // титул: начатая гора ждёт как есть; если её нет — полки полны, а гора появится в заставке
+  async function toTitle(n, past) {
+    await level(n, past);
+    if (!W.g.done) F = window.makeFilm(W, n === 1 && !SAVE.seen.intro);
+    W.view('title', 0);
+    SL.reset(F && !F.full ? 1 : W.g.done / W.g.all);
+    mode = 'title';
+    UI.title(W, !F);
+    glog('screen', 'title');
+  }
+  function movie() {
+    mode = 'film';
+    UI.film(true, F.full);
+    F.start();
+    glog('screen', 'film', F.full ? 'полная' : 'короткая');
+  }
+  function movieEnd() {
+    if (F.full) SAVE.seen.intro = 1;
+    save();
+    F = null;
+    if (after) { after(); after = null; } else play();
+  }
+  function play() {
+    mode = 'play';
+    UI.film(false);
+    UI.play();
+    W.view('work', W.viewName === 'title' ? 1.8 : 0);
+    if (SL.act.n === 'hide') SL.start();
+    glog('screen', 'play', 'level=' + W.n);
+    glog('event', 'level.start', W.n);
+    if (W.n === 1 && !W.g.done) UI.say('Найди половинке её пару', 3.2);
+    keep(true);
+  }
+  // новый уровень и «Заново»: полки снова полны, слон чихает — и всё рушится
+  const fresh = (n, full) => UI.veil(async () => {
+    after = null;
+    write(NOW, null);
+    await level(n);
+    F = window.makeFilm(W, !!full);
+    SL.reset(1);
+    W.view('title', 0);
+    movie();
+  });
+
+  // «Заставка» из меню: показать и вернуться туда, где игрок был, — начатая гора цела
+  function replay() {
+    const n = W.n, past = W.g.done && !W.over ? W.pack() : null;
+    UI.veil(async () => {
+      await level(1);
+      SAVE.now = n;
+      save();
+      F = window.makeFilm(W, true);
+      after = () => UI.veil(() => toTitle(n, past));
+      SL.reset(1);
+      W.view('title', 0);
+      movie();
+    });
   }
 
-  // ---------- свет: лавка светлеет по мере того, как слона откапывают ----------
-  const LK = { c: 0, l: 0, w: 0 }; function lights(dt, now) { const p = W && W.L ? W.S.g / W.L.K : 0, f = I && I.light, e = now ? 1 : 1 - Math.exp(-dt * (f ? 30 : 1.7)), win = W && W.over === 'win' ? 1 : 0; LK.c += ((f ? f.c : 0.70 + 0.30 * p) - LK.c) * e; LK.l += ((f ? f.l : p > 0.6 ? 0.9 : 0.12) - LK.l) * e; LK.w += ((f ? f.w : win) - LK.w) * e; const key = [LK.c, LK.l, LK.w].map((v) => v.toFixed(2)).join(); if (key === lights.key) return; lights.key = key; const lamps = new Array(12).fill(0); lamps[8] = lamps[9] = LK.w; window.LIGHT.set({ dusk: f ? 0.8 : 1 - 0.25 * p, chand: +LK.c.toFixed(3), lantern: +LK.l.toFixed(3), lamps }); if (now) window.LIGHT.flush(true); if (G) G.U.uKeyMix.value = 0.9; }
+  // ---------- свет: лавка светлеет по мере того, как гора тает ----------
+  const glow = { c: 0, l: 0, w: 0 };
+  function lights(dt, now) {
+    const p = W && W.g ? W.g.done / W.g.all : 0, f = F && F.light, e = now ? 1 : 1 - Math.exp(-dt * (f ? 30 : 1.7));
+    glow.c += ((f ? f.c : 0.94 + 0.06 * p) - glow.c) * e;
+    glow.l += ((f ? f.l : 0.9) - glow.l) * e;
+    glow.w += ((f ? f.w : 0.55 + 0.45 * p) - glow.w) * e;
+    const key = [glow.c, glow.l, glow.w].map((v) => v.toFixed(2)).join();
+    if (key === lights.key) return;
+    lights.key = key;
+    window.LIGHT.set({ dusk: 0.8, chand: +glow.c.toFixed(3), lantern: +glow.l.toFixed(3), lamps: +glow.w.toFixed(3) });
+    if (now) window.LIGHT.flush(true);
+  }
 
   // ---------- события мира → звук, искры, экраны ----------
-  let told = {}; const buzz = (v) => { try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(v); } catch (e) { /* нет вибрации */ } }, pan = (x) => clamp(x * 0.9, -0.8, 0.8);
+  const buzz = (v) => { try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(v); } catch (e) { /* нет вибрации */ } };
+  const pan = (x) => clamp((x || 0) * 1.1, -0.75, 0.75), r = () => G.rnd();
+  const react = {
+    take(e) { G.dust(e.p[0], e.p[1] + 0.02, e.p[2], 3, 0.05, 0.12); buzz(6); glog('input', 'take', W.kit.shapes[e.h].name); },
+    drop(e) { G.dust(e.p[0], e.p[1], e.p[2], 2, 0.05, 0.08); },
+    click(e) {
+      G.burst(e.p[0], e.p[1], e.p[2] + 0.03, 14 + Math.min(16, e.streak * 2), 0.75, 0.019);
+      buzz(12);
+      if (e.streak > 1) UI.pop(e.s[0], e.s[1] - 76, '×' + e.streak, e.streak > 5 ? 'hot' : '');
+      if (e.streak % 5 === 0) SL.ev('glad');
+      glog('fx.start', 'click', `серия ${e.streak}, осталось ${W.left()}`);
+    },
+    shelf(e) { G.burst(e.p[0], e.p[1] + 0.06, e.p[2] + 0.06, 5, 0.3, 0.016); },
+    patter(e) { if (e.hard > 1.2) G.dust((r() - 0.5) * 0.7, 0.4 + r() * 0.5, -1.1, 1, 0.07, 0.15); },
+    glove() { UI.say('Перчатка! Касайся половинок', 2.4); buzz([20, 30, 40]); glog('fx.start', 'glove'); },
+    feast() { UI.say('Сервиз одного узора — смотри на форму', 3); },
+    achoo() { SL.play('sneeze', true); UI.hot(true); glog('fx.start', 'sneeze'); },
+    sneeze() {
+      UI.say('Апчхи!', 1.1, 'loud');
+      buzz([40, 30, 80]);
+      for (let k = 0; k < 30; k++) G.dust((r() - 0.5) * 1.1, 1.2 + r() * 0.5, -1.7 + r() * 0.3, 1, 0.12, 0.2);
+    },
+    tide(e) { UI.tally(e.from, e.left, PLAY.EBB[1]); },
+    ebb(e) { for (const p of e.at.slice(0, 5)) G.spark(p[0], p[1] + 0.08, p[2], (r() - 0.5) * 0.3, 0.35 + r() * 0.4, (r() - 0.5) * 0.3, 0.05, 0.5 + r() * 0.4, 0, 1.6, 0.2); },
+    calm() { UI.hot(false); },
+    win() {
+      const n = W.n, t = Math.round(W.stats.t);
+      SAVE.best[n] = Math.min(SAVE.best[n] || 1e9, t);
+      SAVE.level = Math.max(SAVE.level, Math.min(CFG.LEVELS, n + 1));
+      SAVE.now = Math.min(CFG.LEVELS, n + 1);
+      save();
+      write(NOW, null);
+      heapOf(levelOf(SAVE.now).heap);
+      SL.ev('win');
+      for (let k = 0; k < 6; k++) W.at(0.2 + k * 0.35, () => G.burst((r() - 0.5) * 1.3, 1.4 + r() * 0.5, -1.8 + r() * 0.4, 26, 1.5, 0.035));
+      W.at(0.7, () => W.view('win', 2.2));
+      W.at(1.9, () => { mode = 'win'; UI.win(W); glog('screen', 'win'); });
+      glog('event', 'level.win', `n=${n} t=${t} серия=${W.stats.best}`);
+    },
+    film(e) { shock(e); if (e.k !== 'smash' && e.k !== 'spill') glog('fx.start', 'film.' + e.k); },
+  };
   function events() {
     for (const e of W.ev) {
-      A.ev(e, W, pan(e.x || 0)); UI.ev(e, W);
-      if (e.e === 'film') film(e); else if (e.e === 'take') { G.dust(e.x, e.y + 0.02, e.z, 3, 0.05, 0.12); glog('input', 'take', `кусок ${e.j}`); buzz(6); } else if (e.e === 'click') { G.burst(e.x, e.y, e.z + 0.02, 12 + Math.min(10, e.streak * 2), 0.75, 0.020); buzz(e.last ? 14 : 10); glog('fx.start', 'click', `серия ${e.streak}`); } else if (e.e === 'set') { G.dust(e.x, e.y - 0.02, e.z, 2, 0.04, 0.05); buzz(8); if (e.apart) ever('apart', 'Не соседи: их сведёт кусок между ними', 3.4); glog('event', 'set', 'подставка ' + e.n); }
-      else if (e.e === 'done') { const c = W.stands; G.burst(0, 0.95, -0.1, 40, 1.6, 0.03); buzz([20, 30, 50]); glog('event', 'done', W.L.things[e.k].name); SL.ev('glad'); W.shake(0.25); } else if (e.e === 'wake') { for (let n = 0, i = Math.floor(G.rnd() * 40); i < W.M && n < 60; i += 37) if (W.ow[i] === e.k && W.vis[i]) { G.dust(W.P[i * 3], W.P[i * 3 + 1] + 0.03, W.P[i * 3 + 2], 1, 0.10, 0.25); n++; } if (W.n > 1) ever('swirl', 'Веди вихрь пальцем', 2.4); glog('fx.start', 'vzhuh', 'узор ' + e.k); } else if (e.e === 'open') { G.burst(e.x, e.y + 0.05, e.z + 0.03, 5, 0.4, 0.016); } else if (e.e === 'tap') { if (!told.tap) { told.tap = 1; UI.say('Тащи осколок вниз', 2); } } else if (e.e === 'lift') { if (G.rnd() < 0.35) G.dust(e.x, e.y, e.z, 1, 0.07, 0.2); } else if (e.e === 'form') { G.burst(e.x, e.y + 0.04, e.z, 3, 0.5, 0.018); } else if (e.e === 'shelf') { if (G.rnd() < 0.4) G.burst(e.x, e.y + 0.05, e.z + 0.05, 2, 0.2, 0.014); } else if (e.e === 'hero') G.burst(e.x, e.y + 0.08, e.z + 0.05, 14, 0.6, 0.026);
-      else if (e.e === 'patter') { if (e.big && e.n > 3) W.shake(Math.min(0.5, 0.1 + e.n * 0.004)); if (G.rnd() < Math.min(0.9, e.n * 0.05)) G.dust(e.x + (G.rnd() - 0.5) * 0.8, 0.75 + G.rnd() * 0.2, -1.2 + (G.rnd() - 0.5) * 0.6, 1, 0.09, 0.15); } else if (e.e === 'free') glog('fx.end', 'vzhuh', 'готово ' + W.S.g); else if (e.e === 'full' || e.e === 'blocked') { buzz([8, 30, 8]); glog('event', e.e); if (e.e === 'full') SL.ev('no'); }
-      else if (e.e === 'win') win(); else if (e.e === 'lose') { glog('event', 'level.lose', W.n); SL.ev('hide'); setTimeout(() => { if (W.over === 'lose') { UI.lose(W.S.st.length < 8); glog('screen', 'lose'); } }, 900); }
-    } W.ev.length = 0;
+      A.ev(e, W, pan(e.p ? e.p[0] : e.x));
+      if (react[e.e]) react[e.e](e);
+    }
+    W.ev.length = 0;
   }
   // дым, искры и толчки телефона по событиям заставки
-  const puff = (x, y, z, n, r, v, size, life) => { for (let k = 0; k < n; k++) { const a = G.rnd() * 6.2831853, q = Math.sqrt(G.rnd()) * r, w = v * (0.4 + G.rnd() * 0.8); G.spark(x + Math.cos(a) * q, y + G.rnd() * size, z + Math.sin(a) * q, Math.cos(a) * w, (0.15 + G.rnd() * 0.5) * v, Math.sin(a) * w, size * (0.6 + G.rnd() * 0.8), life * (0.6 + G.rnd() * 0.8), 1, 2.4, 0); } };
-  function film(e) {
-    const T = I && I.T, s = I && I.slon, r = G.rnd; if (e.k === 'step') { buzz(8 + 14 * e.a); for (let k = 0; k < 10 * e.a; k++) G.dust((r() - 0.5) * 1.4, 2.42, -3.0 + r() * 0.3, 1, 0.05, -0.25); } else if (e.k === 'crash') { buzz([40, 30, 60]); for (let k = 0; k < 90; k++) { const a = r(), v = 1.2 + r() * 3.4; G.spark((r() - 0.5) * 1.1, 0.1 + a * 1.5, 3.1 - r() * 0.3, (r() - 0.5) * 2.6, (r() - 0.25) * 1.6, -v, 0.35 + r() * 0.65, 0.7 + r() * 0.9, 1, 2.2, 0); } for (let k = 0; k < 46; k++) { const a = r() * 6.28, q = 0.45 + r() * 0.35; G.spark(Math.cos(a) * q, 0.85 + Math.sin(a) * q * 1.25, 3.0 - r() * 0.2, Math.cos(a) * (0.6 + r()), Math.sin(a) * 0.7 + 0.2, -(0.5 + r() * 1.8), 0.45 + r() * 0.5, 0.8 + r() * 0.8, 2.4, 2.4, -0.1); } G.burst(0, 0.9, 2.9, 40, 3.2, 0.03); }
-    else if (e.k === 'hoof') { buzz(16); puff(s.x, 0.03, s.z, 14, 0.3, 0.9, 0.20, 0.6); } else if (e.k === 'hit') { buzz([60, 40, 20]); puff(0, 0.05, -2.6, 22, 0.5, 1.3, 0.28, 0.8); for (let k = 0; k < 26; k++) G.dust((r() - 0.5) * 1.8, RACK.Y[Math.floor(r() * 6)] - 0.02, -3.05, 1, 0.07, -0.3); G.burst(0, 1.3, -2.8, 26, 1.6, 0.025); }
-    else if (e.k === 'sit') G.burst(0.11, 2.5, -3.08, 6, 0.3, 0.014); else if (e.k === 'hat') { buzz(12); G.burst(0, 1.5, -2.1, 12, 0.7, 0.02); } else if (e.k === 'fall') { buzz([30, 20, 80, 30, 120]); for (let k = 0; k < 30; k++) G.dust((r() - 0.5) * 1.8, 2.7, -2.9 + r() * 0.4, 1, 0.14, -0.6); }
-    else if (e.k === 'smash') { for (let k = 0; k < Math.min(3, e.n); k++) { const x = e.x + (r() - 0.5) * 1.2, z = -2.6 + r() * 1.9; G.spark(x, 0.6 + r() * 0.3, z, (r() - 0.5) * 2.4, 1 + r() * 2, (r() - 0.3) * 2, 0.010 + r() * 0.016, 0.4 + r() * 0.5, 0, 1.2, 6); if (r() < 0.4) puff(x, 0.55, z, 1, 0.1, 0.5, 0.30, 0.9); } } else if (e.k === 'hide') SL.play('hide', true); else if (e.k === 'open') { SL.start(); W.dustT = 1; } else if (e.k === 'name') UI.name(); else if (e.k === 'end') movieEnd();
-    if (e.k !== 'smash') glog('fx.start', 'intro.' + e.k);
+  function puff(x, y, z, n, rad, v, size, life) {
+    for (let k = 0; k < n; k++) {
+      const a = r() * 6.2831853, q = Math.sqrt(r()) * rad, w = v * (0.4 + r() * 0.8);
+      G.spark(x + Math.cos(a) * q, y + r() * size, z + Math.sin(a) * q, Math.cos(a) * w, (0.15 + r() * 0.5) * v, Math.sin(a) * w, size * (0.6 + r() * 0.8), life * (0.6 + r() * 0.8), 1, 2.4, 0);
+    }
   }
-  function win() { const n = W.n, s = W.stats, stars = 3 - (s.extra ? 1 : 0) - (s.hints > 1 ? 1 : 0); SAVE.best[n] = Math.max(SAVE.best[n] || 0, stars); SAVE.level = Math.max(SAVE.level, Math.min(CFG.LEVELS, n + 1)); save(); glog('event', 'level.win', `n=${n} t=${s.t.toFixed(0)} серия=${s.best}`); SL.ev('win'); for (let k = 0; k < 5; k++) W.at(0.2 + k * 0.35, () => G.burst((G.rnd() - 0.5) * 1.4, 1.5 + G.rnd() * 0.5, -1.9 + G.rnd() * 0.5, 26, 1.5, 0.035)); setTimeout(() => { if (W.over === 'win') { mode = 'win'; UI.win(n, W, stars); glog('screen', 'win'); } }, 1500); }
+  const shocks = {
+    step(e) { buzz(8 + 14 * e.a); for (let k = 0; k < 10 * e.a; k++) G.dust((r() - 0.5) * 1.4, 2.62, -3.0 + r() * 0.3, 1, 0.05, -0.25); },
+    crash() {
+      buzz([40, 30, 60]);
+      for (let k = 0; k < 90; k++) G.spark((r() - 0.5) * 1.1, 0.1 + r() * 1.5, 3.1 - r() * 0.3, (r() - 0.5) * 2.6, (r() - 0.25) * 1.6, -1.2 - r() * 3.4, 0.35 + r() * 0.65, 0.7 + r() * 0.9, 1, 2.2, 0);
+      for (let k = 0; k < 46; k++) {
+        const a = r() * 6.28, q = 0.45 + r() * 0.35;
+        G.spark(Math.cos(a) * q, 0.85 + Math.sin(a) * q * 1.25, 3.0 - r() * 0.2, Math.cos(a) * (0.6 + r()), Math.sin(a) * 0.7 + 0.2, -(0.5 + r() * 1.8), 0.45 + r() * 0.5, 0.8 + r() * 0.8, 2.4, 2.4, -0.1);
+      }
+      G.burst(0, 0.9, 2.9, 40, 3.2, 0.03);
+    },
+    hoof() { buzz(16); puff(F.slon.x, 0.03, F.slon.z, 14, 0.3, 0.9, 0.20, 0.6); },
+    hit() {
+      buzz([60, 40, 20]);
+      puff(0, 0.05, -2.6, 22, 0.5, 1.3, 0.28, 0.8);
+      for (let k = 0; k < 30; k++) G.dust((r() - 0.5) * 1.8, RACK.Y[Math.floor(r() * RACK.Y.length)] - 0.02, -3.05, 1, 0.07, -0.3);
+      G.burst(0, 1.3, -2.8, 26, 1.6, 0.025);
+    },
+    sit(e) { G.burst(e.x, e.y + 0.1, e.z, 6, 0.3, 0.014); },
+    hat() { buzz(12); G.burst(0, 1.5, -2.1, 12, 0.7, 0.02); },
+    achoo() { SL.play('sneeze', true); },
+    fall() { buzz([30, 20, 80, 30, 120]); },
+    row(e) { buzz(24); for (let k = 0; k < 12; k++) G.dust((r() - 0.5) * 1.8, e.y, -2.92 + r() * 0.3, 1, 0.13, -0.5); },
+    smash(e) {
+      UI.big(e.all);
+      for (let k = 0; k < Math.min(3, e.n); k++) {
+        const x = e.x + (r() - 0.5) * 0.6;
+        G.spark(x, e.y + 0.05 + r() * 0.2, e.z + r() * 0.3, (r() - 0.5) * 2.4, 1 + r() * 2, (r() - 0.2) * 2, 0.010 + r() * 0.016, 0.4 + r() * 0.5, 0, 1.2, 6);
+        if (r() < 0.35) puff(x, e.y, e.z + 0.1, 1, 0.1, 0.5, 0.26, 0.9);
+      }
+    },
+    spill(e) { for (let k = 0; k < 2; k++) if (r() < 0.6) puff(e.x + (r() - 0.5) * 0.7, e.y + 0.05, e.z + 0.15, 1, 0.2, 0.7, 0.24, 0.9); },
+    hide() { SL.play('hide', true); },
+    still() { UI.stamp(W.g.all); },
+    open() { SL.start(); },
+    fly() { UI.land(); },
+    end() { movieEnd(); },
+  };
+  const shock = (e) => { if (shocks[e.k]) shocks[e.k](e); };
 
   // ---------- такт ----------
-  const NONE = [], E = { items: 0, itemsAll: 1, over: false, hands: [], cam: null }; let slow = 0, capR = 2, coreRev = -1; const fps = { n: 0, t: 0, v: 60 };
+  const NONE = [], E = { items: 0, itemsAll: 1, over: false, hands: [], cam: null, film: null, look: null }, fps = { n: 0, t: 0, v: 60, even: 0, slow: 0 };
   function tick(dt) {
-    if (I) { if (I.on) dt *= I.rate; W.crown = SL.crown; } W.tick(dt); events(); lights(dt); const H = W.hold; E.items = W.S.g + (W.L.P.length ? W.S.n / W.L.P.length : 0) * 0.5; E.itemsAll = W.L.K; E.over = W.over === 'win'; E.cam = W.cam; E.hands = H ? [{ on: true, who: 'you', x: H.p[0], y: H.p[1], z: H.p[2] }] : []; E.film = I ? I.slon : null; SL.fill(I ? I.fill * 0.42 : 0); ROOM.bare(I ? I.bare : 0); SL.update(dt, E); ROOM.update(dt); PR.desk(!I || I.desk); PR.fly(I && I.fly); PR.bits(I ? I.bits : NONE);
-    if (W.coreRev !== coreRev) { coreRev = W.coreRev; PR.core(W.coreF[0], W.coreF[1], W.heap.ph); } PR.mix(W.coreMix); PR.pads(I && !I.desk ? NONE : W.stands.map((a) => [a.x, a.z, a.r, a.g - (a.bad || 0) * 0.6])); const lk = W.S.lock.findIndex((g) => g > W.S.g); PR.bell(lk, lk >= 0 && (!I || I.desk) ? 1 : 0);
-    const B = W.comps.map((c, n) => c && W.stands[n] ? [c.p[0], W.stands[n].z + 0.01, 0.055 + 0.04 * W.stands[n].s, 0.75] : null).filter(Boolean); W.stands.forEach((a) => { if (B.length < 9) B.push([a.x, a.z + 0.006, a.r * 1.12, 0.42]); }); if (H) B.unshift([H.p[0], clamp(H.p[2], -0.5, 0.4), 0.07, 0.4 * clamp((H.p[2] + 0.7) * 3, 0, 1)]); PR.blobs(B); teach(dt); G.render(dt); UI.frame(dt, W); A.tick(dt, W);
+    if (F) { dt *= F.on ? F.rate : 1; W.crown = SL.crown; }
+    W.tick(dt);
+    events();
+    lights(dt);
+    const H = W.hold;
+    E.items = W.g.done;
+    E.itemsAll = W.g.all;
+    E.over = W.over === 'win' || (!!F && !F.full && !F.fell);      // все вещи целы — слон доволен
+    E.cam = W.cam;
+    E.hands = H ? [{ on: true, who: 'you', x: H.p[0], y: H.p[1], z: H.p[2] }] : NONE;
+    E.look = W.look;
+    E.film = F ? F.slon : null;
+    SL.fill(F ? F.fill * 0.42 : 0);
+    ROOM.bare(F ? F.bare : 0);
+    SL.update(dt, E);
+    ROOM.update(dt);
+    PR.fly(F && F.fly);
+    PR.bits(F ? F.bits : NONE);
+    G.U.uHand.value[1].set(0, 0.62, 0.10, 0.62 * (F ? F.front : 1));      // мягкий свет от игрока: низ горы не тонет в темноте
+    G.render(dt);
+    UI.frame(dt, W, mode === 'play');
+    A.tick(dt, W);
+    keep();
   }
   function loop(t, dog) {
-    if (!dog) requestAnimationFrame(loop); let dt = (t - last) / 1000; last = t; if (hold || dt <= 0) return; if (dt > 0.1) dt = 0.05; if (mode === 'pause') dt = 0; tick(dt || 1e-6); fps.n++; fps.t += dt;
-    if (fps.t > 1) { fps.v = fps.n / fps.t; fps.n = fps.t = 0; if (mode === 'play') { slow = fps.v < 40 ? slow + 1 : Math.max(0, slow - 0.5); if (slow >= 3 && capR > 1.2) { slow = 0; capR -= 0.3; size(); glog('event', 'quality', capR.toFixed(1)); } } }
+    if (!dog) requestAnimationFrame(loop);
+    let dt = (t - last) / 1000;
+    last = t;
+    if (hold || dt <= 0 || mode === 'load') return;
+    if (dt > 0.1) dt = 0.05;
+    tick(mode === 'pause' ? 1e-6 : dt);
+    if (!dog) pace(dt);
+  }
+  function pace(dt) {
+    fps.n++;
+    fps.t += dt;
+    if (dt > 0.030 && dt < 0.037) fps.even++;
+    if (fps.t < 1) return;
+    fps.v = fps.n / fps.t;
+    const slow = fps.v < 45 && fps.even < fps.n * 0.9;      // ровные 30 — экономия заряда на iPhone, картинка ни при чём
+    fps.n = fps.t = fps.even = 0;
+    if (mode !== 'play' && mode !== 'film' && mode !== 'title') return;
+    fps.slow = slow ? fps.slow + (mode === 'film' ? 2 : 1) : Math.max(0, fps.slow - 0.5);
+    if (fps.slow < 3 || rung === LADDER.length - 1) return;
+    fps.slow = 0;
+    SAVE.rung = ++rung;
+    save();
+    size();
+    glog('event', 'quality', LADDER[rung].join(' · '));
   }
 
   // ---------- ввод ----------
-  const at = (e) => { const r = frame.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  canvas.addEventListener('pointerdown', (e) => { if (!W || mode === 'load') return; e.preventDefault(); A.wake(); idle = 0; if (mode === 'title') { act.go(); return; } if (mode !== 'play') return; try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* касание уже кончилось */ } const [x, y] = at(e), r = W.down(e.pointerId, x, y); if (r === 'miss') { const p = W.screen([0, 1.0, -1.9]); if (Math.hypot(p[0] - x, p[1] - y) < 70 * W.px / 390) { SL.pet(); glog('input', 'pet'); } } });
-  canvas.addEventListener('pointermove', (e) => { if (W && mode === 'play') W.move(e.pointerId, ...at(e)); }); for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, (e) => { if (!W) return; A.wake(); W.up(e.pointerId, n === 'pointercancel'); }); canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-  for (const n of ['touchstart', 'touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, (e) => { if (!e.target.closest || !e.target.closest('button, .scroll')) e.preventDefault(); }, { passive: false }); document.addEventListener('touchend', () => A && A.wake(), { passive: true });
-  addEventListener('keydown', (e) => { if (e.repeat || !W) return; if (e.code === 'Escape') act.menu(mode !== 'pause'); if (e.code === 'KeyM') act.sound(); if (e.code === 'KeyH') act.hint(); if (e.code === 'Space' && mode === 'title') act.go(); });
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); save(); setTimeout(() => location.reload(), 300); });   // iOS отбирает контекст в фоне: страница поднимется на том же уровне
-  let rs = 0; const refit = () => { clearTimeout(rs); rs = setTimeout(() => { if (W && G) size(); }, 120); }; addEventListener('resize', refit); addEventListener('orientationchange', refit); setInterval(() => { if (W && G) { const r = frame.getBoundingClientRect(); if (Math.round(r.width) !== W.px || Math.round(r.height) !== W.py) size(); } }, 900);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (W && W.hold) W.release(); if (A) A.sleep(); } else { last = performance.now(); if (A && mode !== 'title') A.wake(); } glog('event', document.hidden ? 'pause' : 'resume'); }); addEventListener('pagehide', save);
-
-  // ---------- обучение: рука показывает ход, пока игрок не сделал свой ----------
-  let tipM = null, tipT = 0; function teach(dt) {
-    if (mode !== 'play' || W.over || W.hold || W.t < W.busy) { idle = W.hold ? 0 : idle; UI.tip(null); tipM = null; return; } idle += dt; const n = W.n, S = W.S, first = n === 1 && S.n < 3, wait = first ? 0.35 : n <= 3 ? 7 : 14; if (idle < wait) { UI.tip(null); tipM = null; return; }
-    if (!tipM || W.S.got[tipM.i] || (tipT -= dt) < 0) { const b = bestMove(W.L, bOf(W.L, S)); if (!b) return; const f = fits(W.L, S, b[0]), e = emptyStands(S); tipM = { i: b[0], to: f.length ? f[0] : e[0], f: f.length > 0 }; tipT = 6; } const a = W.screen([W.P[(W.M + tipM.i) * 3], W.P[(W.M + tipM.i) * 3 + 1], W.P[(W.M + tipM.i) * 3 + 2]]), s = W.stands[tipM.to]; if (!s) return; const b = tipM.f ? W.screen(W.placeOf(W.comps[tipM.to], W.L.P[tipM.i].p)) : W.screen([s.x, DESK.Y + 0.04, s.z]); W.glow[tipM.i] = Math.max(W.glow[tipM.i], 0.35 + 0.35 * Math.sin(W.t * 5)); UI.tip(a, b); if (first) { if (S.n === 0) say1('drag', 'Перетащи осколок на подставку'); else if (tipM.f) say1('crack', 'Тяни к трещине — щёлкнет само'); }
-  }
-  // первое знакомство с колпаком, двойниками и «вжухом» — одной строкой
-  const say1 = (k, t, s) => { if (told[k]) return; told[k] = 1; UI.say(t, s || 4); }, ever = (k, t, s) => { if (SAVE.seen[k]) return; SAVE.seen[k] = 1; save(); UI.say(t, s || 4); };
+  const at = (e) => { const b = frame.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!W || mode === 'load') return;
+    e.preventDefault();
+    A.wake();
+    if (mode === 'title') { act.go(); return; }
+    if (mode !== 'play') return;
+    try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* касание уже кончилось */ }
+    const [x, y] = at(e);
+    if (W.down(e.pointerId, x, y) !== 'miss') return;
+    const h = W.screen([SL.crown[0], SL.crown[1] - 0.25, SL.crown[2] + 0.3]);      // погладил слона — он показывает пару
+    if (Math.hypot(h[0] - x, h[1] - y) > 80 * W.px / 390) return;
+    glog('input', 'pet');
+    if (W.hint()) SL.ev('point'); else SL.pet();
+  });
+  canvas.addEventListener('pointermove', (e) => { if (W && mode === 'play') W.move(e.pointerId, ...at(e)); });
+  canvas.addEventListener('pointerup', (e) => { if (W) { A.wake(); W.up(e.pointerId); } });
+  canvas.addEventListener('pointercancel', () => { if (W) W.release(); });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  for (const n of ['touchstart', 'touchmove', 'gesturestart', 'dblclick']) document.addEventListener(n, (e) => { if (!e.target.closest || !e.target.closest('button, .scroll')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchend', () => A && A.wake(), { passive: true });
+  addEventListener('keydown', (e) => {
+    if (e.repeat || !W) return;
+    if (e.code === 'Escape') act.menu(mode !== 'pause');
+    if (e.code === 'KeyM') act.sound();
+    if (e.code === 'KeyH') W.hint();
+    if (e.code === 'Space' && mode === 'title') act.go();
+  });
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); keep(true); setTimeout(() => location.reload(), 300); });      // iOS отбирает контекст в фоне: страница поднимется на том же месте
+  let fit = 0;
+  const refit = () => { clearTimeout(fit); fit = setTimeout(() => { if (W && G) size(); }, 120); };
+  addEventListener('resize', refit);
+  addEventListener('orientationchange', refit);
+  setInterval(() => {
+    const b = frame.getBoundingClientRect();
+    if (W && G && mode !== 'load' && (Math.round(b.width) !== W.px || Math.round(b.height) !== W.py)) size();
+  }, 900);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (W) W.release(); keep(true); if (A) A.sleep(); } else { last = performance.now(); if (A && mode !== 'title') A.wake(); }
+    glog('event', document.hidden ? 'pause' : 'resume');
+  });
+  addEventListener('pagehide', () => { keep(true); save(); });
 
   // ---------- действия экранов ----------
-  const act = { ver: 'v' + VER, muted: () => A.muted, sound() { A.mute(!A.muted); UI.snd(); glog('input', 'button', 'sound=' + !A.muted); }, open: (n) => SAVE.unlockAll || n <= SAVE.level,
-    go() { if (mode !== 'title') return; A.wake(); A.click(); if (I) movie(); else play(W.n, false); }, skip() { if (mode !== 'film' || !I) return; A.click(); UI.veil(() => { if (I) I.skip(); }); }, movie() { if (mode === 'film') return; A.click(); UI.veil(() => { UI.menu(false); W.wholes.length = 0; level(W.n); movie(); }); }, next() { A.click(); UI.veil(() => play(Math.min(CFG.LEVELS, W.n + 1), true)); }, retry() { A.click(); UI.veil(() => play(W.n, true)); }, more() { A.click(); UI.play(true); mode = 'play'; W.more(); SL.ev('peek'); glog('input', 'button', 'more'); },
-    menu(on) { if (on ? mode !== 'play' && mode !== 'title' : mode !== 'pause') return; if (on) { act.from = mode; W.release(); } mode = on ? 'pause' : act.from; UI.menu(on, act.from); A.click(); last = performance.now(); glog('screen', on ? 'menu' : act.from); }, levels() { UI.levels(SAVE); A.click(); glog('screen', 'levels'); }, pickLevel(n) { if (!act.open(n)) { A.no(); return; } A.click(); UI.veil(() => { UI.menu(false); mode = 'play'; play(n, true); }); },
-    hint() { if (mode !== 'play') return; const h = W.hint(); if (h) { A.ev({ e: 'hint' }, W, 0); SL.ev('point', W.screen); idle = 0; glog('input', 'button', 'hint'); } else A.no(); }, unlock(on) { SAVE.unlockAll = !!on; save(); glog('event', 'cheat', 'unlockAll=' + SAVE.unlockAll); }, wipe() { SAVE.level = 1; SAVE.best = {}; SAVE.unlockAll = false; SAVE.seen = {}; save(); glog('event', 'wipe'); UI.menu(false); mode = 'title'; W.wholes.length = 0; level(1, false); W.mode = 'title'; W.dustT = 0; W.jumpView('title'); UI.title(1); SL.reset(); dress(); } };
+  const act = {
+    ver: 'v' + VER,
+    muted: () => A.muted,
+    open: (n) => SAVE.unlockAll || n <= SAVE.level,
+    sound() { A.mute(!A.muted); UI.snd(); glog('input', 'button', 'sound=' + !A.muted); },
+    go() { if (mode !== 'title') return; A.wake(); A.click(); if (F) movie(); else play(); },
+    skip() { if (mode === 'film' && F && F.on) { A.click(); UI.veil(() => { if (F) F.skip(); }); } },
+    next() { A.click(); fresh(SAVE.now); },
+    retry() { A.click(); fresh(W.n); },
+    movie() { A.click(); replay(); },
+    pickLevel(n) { if (act.open(n)) { A.click(); fresh(n); } else A.no(); },
+    levels() { UI.levels(); A.click(); glog('screen', 'levels'); },
+    menu(on) {
+      if (on ? mode !== 'play' && mode !== 'title' : mode !== 'pause') return;
+      if (on) { act.from = mode; W.release(); }
+      mode = on ? 'pause' : act.from;
+      UI.menu(on, act.from);
+      A.click();
+      last = performance.now();
+      glog('screen', on ? 'menu' : act.from);
+    },
+    cheat(n) { act.menu(false); W.cheat(n); glog('event', 'cheat', 'собрать ' + n); },
+    unlock(on) { SAVE.unlockAll = !!on; save(); glog('event', 'cheat', 'unlockAll=' + SAVE.unlockAll); },
+    wipe() {
+      Object.assign(SAVE, { level: 1, now: 1, best: {}, seen: {}, unlockAll: false });
+      save();
+      write(NOW, null);
+      glog('event', 'wipe');
+      UI.veil(() => toTitle(1));
+    },
+  };
 
-  // ---------- проверочный хук (PROTO-BASE) ----------
-  function hash() { const h = decodeURIComponent(location.hash.slice(1)); if (!h) return; if (h === 'unlock') { act.unlock(true); UI.say('Все уровни открыты', 3); } else window.OTKOPAI_SLONA.goto(h); } addEventListener('hashchange', hash);
-  const auto = () => { const b = bestMove(W.L, bOf(W.L, W.S)); if (!b) return false; const f = fits(W.L, W.S, b[0]), e = emptyStands(W.S), n = f.length ? f[0] : e[0], a = W.screen([W.P[(W.M + b[0]) * 3], W.P[(W.M + b[0]) * 3 + 1], W.P[(W.M + b[0]) * 3 + 2]]), s = W.stands[n], z = f.length ? W.screen(W.placeOf(W.comps[n], W.L.P[b[0]].p)) : W.screen([s.x, DESK.Y + 0.05, s.z]); return { i: b[0], n, a, z, fit: f.length > 0 }; };
-  window.OTKOPAI_SLONA = { ready: false, get state() { return { mode, fps: Math.round(fps.v), level: W.n, g: W.S.g, K: W.L.K, N: W.S.st.length, placed: W.S.n, all: W.L.P.length, stands: W.S.st.map((c) => c && [c.k, c.m]), over: W.over, busy: W.t < W.busy, hold: W.hold && W.hold.j, t: +W.t.toFixed(2), stat: { ...G.stat }, capR, save: SAVE }; }, get W() { return W; }, get G() { return G; }, get A() { return A; }, get SL() { return SL; }, get ROOM() { return ROOM; }, get PR() { return PR; }, get UI() { return UI; }, get film() { return I; }, get kit() { return kit; }, act, lights, auto,
-    play: (n, rain) => play(n || W.n, rain), hold(v) { hold = v; last = performance.now(); }, run(s) { const n = Math.round(s * 60); for (let k = 0; k < n; k++) tick(1 / 60); }, unlockAll: () => act.unlock(true),
-    drive(steps) { let n = 0; for (; n < steps; n++) { for (let q = 0; q < 400 && W.t < W.busy; q++) tick(1 / 60); if (W.over) break; const m = auto(); if (!m) break; W.pm[m.i] = 2; W.hold = null; const e = W.L.P[m.i]; W.down('auto', m.a[0], m.a[1]); if (!W.hold) W.pm[m.i] = 1; W.force(m.i, m.n); for (let q = 0; q < 24; q++) tick(1 / 60); } return n; },
-    goto(s) { const m = /^(?:level=|l)?(\d+)$/.exec(s); if (m) { play(clamp(+m[1], 1, CFG.LEVELS), true); return; } if (s === 'intro' || s === 'film') { W.wholes.length = 0; level(W.n); W.jumpView('title'); dress(); mode = 'title'; W.mode = 'title'; SL.reset(); UI.title(W.n); if (s === 'film') movie(); } else if (s === 'title') { mode = 'title'; W.mode = 'title'; W.jumpView('title'); W.dustT = 0; SL.reset(); UI.title(W.n); } else if (s === 'menu') { if (mode === 'title') play(W.n, false); act.menu(true); } else if (s === 'levels') { if (mode !== 'pause') { if (mode === 'title') play(W.n, false); act.menu(true); } act.levels(); } else if (s === 'win') { if (mode !== 'play') play(W.n, false); this.drive(99); this.run(5); } else if (s === 'lose') { if (mode !== 'play') play(W.n, false); W.over = 'lose'; W.ev.push({ e: 'lose' }); } } };
-  boot().catch((e) => { console.error(e && e.stack || e); window.OTKOPAI_SLONA.failed = String(e && e.message || e); const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:20px;right:20px;bottom:40px;text-align:center;font:16px sans-serif;color:#fff;z-index:99'; d.textContent = 'Не получилось загрузить лавку: ' + e.message; document.body.append(d); });
+  // ---------- проверочный хук (PROTO-BASE): любой экран открывается из кода или из адреса после # ----------
+  function hash() {
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (h === 'unlock') { act.unlock(true); UI.say('Все уровни открыты', 3); } else if (h) window.OTKOPAI_SLONA.goto(h);
+  }
+  addEventListener('hashchange', hash);
+  window.OTKOPAI_SLONA = {
+    ready: false,
+    get state() {
+      return { mode, fps: Math.round(fps.v), level: W.n, left: W.left(), all: W.g.all, sneezes: W.g.sneezes, visible: W.g.vis.size, pairs: W.g.pairs().length, over: W.over, blocked: W.blocked, hold: W.hold && W.hold.b.i, t: +W.t.toFixed(2), film: F && +F.t.toFixed(2), stat: { ...G.stat }, quality: LADDER[rung], save: SAVE };
+    },
+    get W() { return W; }, get G() { return G; }, get A() { return A; }, get SL() { return SL; }, get ROOM() { return ROOM; }, get PR() { return PR; }, get UI() { return UI; }, get film() { return F; }, setFilm(f) { F = f; mode = 'film'; UI.film(true, f.full); },
+    act, lights,
+    hold(v) { hold = v; last = performance.now(); },
+    run(s) { const n = Math.round(s * 60); for (let k = 0; k < n; k++) tick(1 / 60); },
+    unlockAll: () => act.unlock(true),
+    drive(n) {      // собрать n пар без пальца; возвращает, сколько вышло
+      const from = W.g.done;
+      for (let k = 0; k < 60 * 60 && W.g.done < from + n && !W.over; k++) { if (W.quiet() && W.g.G.live.size < 40) W.auto(); W.tick(1 / 60); events(); }
+      return W.g.done - from;
+    },
+    async goto(s) {
+      const m = /^(?:level=|l)?(\d+)$/.exec(s);
+      if (m) return fresh(clamp(+m[1], 1, CFG.LEVELS));
+      if (s === 'film') return fresh(1, true);
+      if (s === 'intro') { SAVE.seen.intro = 0; write(NOW, null); return toTitle(1); }
+      if (s === 'title') return toTitle(W.n, W.pack());
+      if (mode === 'title' || mode === 'film') { if (F) { F.start(); F.skip(); events(); } else play(); }
+      if (s === 'menu') act.menu(true);
+      if (s === 'levels') { act.menu(true); act.levels(); }
+      if (s === 'sneeze') W.sneeze(false);
+      if (s === 'win') this.drive(W.g.all);
+      return null;
+    },
+  };
+  boot().catch((e) => {
+    console.error(e && e.stack || e);
+    window.OTKOPAI_SLONA.failed = String(e && e.message || e);
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;left:20px;right:20px;bottom:40px;text-align:center;font:16px sans-serif;color:#fff;z-index:99';
+    d.textContent = 'Не получилось загрузить лавку: ' + e.message;
+    document.body.append(d);
+  });
 })();

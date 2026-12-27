@@ -1,187 +1,497 @@
 'use strict';
-/* Мир уровня: позы всех осколков, рука, подставки, «вжух», проседание, камера. Правила — core.js, картинка — gfx.js, здесь только движение.
-     const W = makePlay(kit, data); W.load(n) — разложить уровень; W.rain() — высыпать гору; W.tick(dt); W.down/move/up(id, nx, ny) — касание, −1…1
-   Время — W.t: у каждого движения есть начало и длительность, поэтому пропущенный кадр ничего не ломает. События складываются в W.ev, их разбирает main.js. */
+/* Мир одного уровня без DOM и three: позы половинок, рука, стык, полёт на полку, чих, подсказка, камера, сохранение.
+   Правила и физика — heap.js, рисует всё это gfx.js, экраны и звук слушают события W.ev.
+     const W = makePlay(RAPIER, kit, elephant);  W.load(n, heap, past);  W.tick(dt);  W.down/move/up(id, x, y) — точки экрана */
 const PLAY = {
-  LIFT: 50, SNAP: 62, PICK: 34,                    // px при ширине 390: кусок над пальцем; с какого расстояния сам прыгает к трещине; промах мимо куска
-  JOIN: 0.12, MERGE: 0.26, BACK: 0.34, SET: 0.2,   // с: прыжок к трещине, мостик сводит две части, возврат в гору, встать на пустую подставку
-  VZ: { WAKE: 0.32, LIFT: 0.62, SPREAD: 0.95, GATHER: 0.55, FLY: 0.6, SINK: 1.02, HOME: 1.95, FREE: 2.25 },      // «вжух» от последнего щелчка: узор проснулся, полетел, гора осела, камера вернулась, снова можно брать
-  RAIN: 1.25,                                      // за сколько вырастает гора
-  VIEW: {                                          // камера: высота, место, наклон, угол по вертикали для экрана 390 × 844
-    title: { y: 1.80, z: 0.30, pitch: -22, fov: 62 }, work: { y: 1.75, z: 0.72, pitch: -33.2, fov: 62 }, wide: { y: 1.86, z: 1.5, pitch: -21, fov: 64 }, win: { y: 1.36, z: 0.16, pitch: -12.5, fov: 62 }, lose: { y: 1.70, z: 0.62, pitch: -33, fov: 60 },
+  HAND: 1.5, LIFT: 62, FLOAT: 0.85,        // половинка в руке: метров от глаза, px над пальцем, где ждёт после касания (доля высоты экрана)
+  SNAP: 60, NEAR: 175,                     // px: с какого расстояния вторая сама прыгает навстречу; с какого откликается светом
+  JOIN: 0.19, GOLD: 0.36, SPIN: 0.55, FLY: 0.62,      // с: сошлись; золото растеклось по трещине; вещь покрутилась; долетела до полки
+  TAP: 0.30, STREAK: 4,                    // с: касание короче — половинка остаётся ждать пару; серия живёт
+  LOOK: 4, HINT: 7,                        // с простоя: слон смотрит на половинку, у которой есть пара; пара светится
+  GLOVE: [12, 4],                          // через сколько собранных пар даётся перчатка и на сколько секунд
+  ACHOO: 1.44, SHOW: 2.7, EBB: [1.35, 1.0],      // с: от вдоха до «апчхи»; сколько потом камера показывает всю лавку; когда и как долго море отступает
+  VIEW: {                                  // камера для экрана 390 × 844: высота, место, наклон, угол
+    title: { y: 1.62, z: 0.30, pitch: -1, fov: 62 },
+    whole: { y: 1.90, z: 2.64, pitch: -15, fov: 68 },      // вся лавка из-под люстры: на чихе видно, сколько ещё моря
+    win: { y: 1.36, z: 0.30, pitch: -4, fov: 62 },
   },
 };
-const PADS = {      // места подставок на прилавке: [x, z], радиус, размер вещей
-  2: [[[-0.168, -0.13], [0.168, -0.13]], 0.130, 1.36], 3: [[[-0.168, -0.275], [0.168, -0.275], [0, -0.015]], 0.110, 1.16], 4: [[[-0.166, -0.285], [0.166, -0.285], [-0.152, -0.012], [0.152, -0.012]], 0.106, 1.10],
-  5: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.134, -0.015], [0.134, -0.015]], 0.093, 0.96], 6: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.208, -0.015], [0, -0.015], [0.208, -0.015]], 0.088, 0.90], 7: [[[-0.318, -0.30], [-0.106, -0.30], [0.106, -0.30], [0.318, -0.30], [-0.208, -0.02], [0, -0.02], [0.208, -0.02]], 0.082, 0.82], 8: [[[-0.318, -0.30], [-0.106, -0.30], [0.106, -0.30], [0.318, -0.30], [-0.258, -0.02], [-0.086, -0.02], [0.086, -0.02], [0.258, -0.02]], 0.076, 0.75],
-};
-// Места на стеклянных полках: по формам; лишние вещи улетают за край кадра, в шкафы лавки
-function rackSlots(kit) {
-  const o = {}, Y = RACK.Y, zb = RACK.Z[0] + 0.085, zf = RACK.Z[1] - 0.075, put = (n, x, y, z, s, q) => (o[n] = o[n] || []).push({ p: [x, y + 0.001, z], s, q: q || [0, 0, 0, 1] }), yaw = (a) => qAxis(0, 1, 0, a), sh = (n) => kit.shapes[kit.by[n]];
-  const row = (n, c, y, z, s, f) => { for (let i = 0; i < c; i++) { const u = c > 1 ? i / (c - 1) * 2 - 1 : 0; f(u * (RACK.X - sh(n).r * s - 0.02), i, y, z, s); } }, stand = (n, x, y, z, s, a) => put(n, x, y + sh(n).r * s * Math.sin(a) - 0.004, z, s, qAxis(1, 0, 0, a));
-  for (let k = 0; k < 9; k++) row('plate', 9, Y[0], (zb + zf) / 2, 0.6, (x, i, y, z, s) => put('plate', x, y + k * 0.0138 * s * 1.12, z, s, yaw(k * 0.7 + i)));
-  for (let k = 0; k < 4; k++) row('bowl', 8, Y[1], zb, 0.62, (x, i, y, z, s) => put('bowl', x, y + k * 0.027 * s, z, s, yaw(k + i))); row('cup', 12, Y[1], zf, 0.72, (x, i, y, z, s) => put('cup', x, y, z, s, yaw(-0.6 + (i % 3) * 0.2)));
-  for (let k = 0; k < 5; k++) row('saucer', 11, Y[2], zb, 0.62, (x, i, y, z, s) => put('saucer', x, y + k * 0.011 * s * 1.2, z, s, yaw(k + i))); row('cup', 13, Y[2], zf, 0.72, (x, i, y, z, s) => put('cup', x, y, z, s, yaw(0.5 + (i % 3) * 0.2)));
-  for (const m of [-1, 1]) for (let i = 0; i < 3; i++) { put('jug', m * (0.60 + i * 0.125), Y[3], zf, 0.68, yaw(m * 0.4)); put('plate', m * (0.64 + i * 0.12), Y[3] + 0.09, zb - 0.03, 0.6, qAxis(1, 0, 0, 1.33)); }
-  row('teapot', 8, Y[4], zb + 0.03, 0.66, (x, i, y, z, s) => put('teapot', x, y, z, s, yaw(i % 2 ? 0.3 : -0.3))); row('sugar', 9, Y[4], zf, 0.66, (x, i, y, z, s) => put('sugar', x, y, z, s, yaw(0.2)));
-  row('charger', 7, Y[5], zb - 0.02, 0.56, (x, i, y, z, s) => stand('charger', x, y, z, s, 1.36)); row('vase', 9, Y[5], zf, 0.60, (x, i, y, z, s) => put('vase', x, y, z, s, yaw(i))); for (const m of [-1, 1]) put('slonik', m * 0.44, Y[4], zf + 0.02, 0.6, yaw(-m * 0.5)); return o;
-}
-window.makePlay = function (kit, D) {
-  const RAD = Math.PI / 180, slots = rackSlots(kit), F = makeField(), R = mulberry32(4242), ev = [], W = { kit, t: 0, ev, L: null, S: null, N: 0, M: 0, busy: 0, mode: 'title', dust: 0, dustT: 0, comps: [], stands: [], wholes: [], threads: [], thrA: 0, lamp: [0, -9, 0, 0], live: false, rev: 0, streak: 0, stats: { t: 0, wrong: 0, hints: 0, extra: 0, best: 0 }, cam: { x: 0, y: 1.4, z: 0, pitch: -0.2, yaw: 0, fov: 72, asp: 0.462 }, px: 390, py: 844, hold: null, magnet: null, hintOn: null, over: '' };
-  const say = (e, o) => { ev.push(Object.assign({ e }, o)); }, plan = []; let rest, from, mo, t0, du, hp, act = [], jobs = [], gone = [], heap, left, view = 'title', cv = { y: 0, z: 0, pitch: 0, fov: 0 }, speed = 5, shake = 0, uid = 1, finale = false; W.at = (dt, f) => { plan.push([W.t + dt, f]); };
-  const V = (a, i) => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]], Qt = (i) => [W.Q[i * 4], W.Q[i * 4 + 1], W.Q[i * 4 + 2], W.Q[i * 4 + 3]], pose = (i, p, q, s) => { W.P[i * 3] = p[0]; W.P[i * 3 + 1] = p[1]; W.P[i * 3 + 2] = p[2]; W.Q[i * 4] = q[0]; W.Q[i * 4 + 1] = q[1]; W.Q[i * 4 + 2] = q[2]; W.Q[i * 4 + 3] = q[3]; if (s !== undefined) W.Z[i] = s; W.mv[i] = 1; };
-  const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k], add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], out = (k) => 1 - Math.pow(1 - clamp(k, 0, 1), 3);
-
-  // ---------- камера ----------
-  W.view = (n, sp) => { view = n; speed = sp || 6; }; W.jumpView = (n) => { view = n; aim(1, true); }; W.poseOf = (n) => { const v = view; view = n; const g = aimOf(); view = v; return g; };
-  function aimOf() {      // узкий экран — шире угол, чтобы по бокам помещалось то же самое; чем ниже гора, тем выше глаз: иначе прилавок закрывает её подножие
-    const v = PLAY.VIEW[view], tan = Math.tan(v.fov * RAD / 2) * Math.pow(0.462 / W.cam.asp, 0.62), low = view === 'work' || view === 'lose' ? 1 - (left === undefined ? 1 : left) : 0; const g = { y: v.y + 0.12 * low, z: v.z - 0.04 * low, pitch: (v.pitch - 3.2 * low) * RAD, fov: 2 * Math.atan(tan) / RAD }; return view === 'work' || view === 'lose' ? fitDesk(g, tan) : g;
-  }
-  function fitDesk(g, T) {      // низкий экран (панели браузера): передние подставки и глаза слона остаются в кадре — сначала наклоном, а если мало, то углом
-    let zf = -0.1; for (const a of W.stands) zf = Math.max(zf, a.tz + a.tr * 1.05); const k = W.px / 390, b = Math.atan2(g.y - DESK.Y, g.z - zf), t = Math.atan2(g.y - 1.03, g.z + 1.93), mb = 1 - 40 * k / W.py, mt = 1 - 196 * k / W.py; if (Math.tan(b + g.pitch) <= T * mb) return g;
-    let p = b - Math.atan(T * mb); if (Math.tan(p - t) > T * mt) { let lo = t, hi = b; for (let n = 0; n < 26; n++) { p = (lo + hi) / 2; if (Math.tan(b - p) / mb > Math.tan(p - t) / mt) lo = p; else hi = p; } T = Math.tan(b - p) / mb; } g.pitch = -p; g.fov = 2 * Math.atan(T) / RAD; return g;
-  }
-  function aim(dt, now) { const g = aimOf(), C = W.cam; for (const k in cv) { if (now) { C[k] = g[k]; cv[k] = 0; continue; } const w = speed, a = w * w * (g[k] - C[k]) - 2 * w * cv[k]; cv[k] += a * dt; C[k] += cv[k] * dt; } shake = Math.max(0, shake - dt * 1.6); C.x = Math.sin(W.t * 0.31) * 0.006 + (shake ? Math.sin(W.t * 47) * 0.012 * shake * shake : 0); C.yaw = -C.x * 0.35; if (shake) C.y += Math.sin(W.t * 39 + 1) * 0.004 * shake * shake; }
-  W.shake = (a) => { shake = Math.max(shake, a); };
-  W.ray = (nx, ny) => { const C = W.cam, t = Math.tan(C.fov * RAD / 2), x = nx * t * C.asp, y = ny * t, cp = Math.cos(C.pitch), sp = Math.sin(C.pitch), l = 1 / Math.hypot(x, y, 1), dy = (y * cp + sp) * l, dz = (y * sp - cp) * l, cy = Math.cos(C.yaw), sy = Math.sin(C.yaw); return [(x * l) * cy + dz * sy, dy, dz * cy - (x * l) * sy]; };
-  W.project = (x, y, z) => { const C = W.cam, t = Math.tan(C.fov * RAD / 2), dx = x - C.x, dy = y - C.y, dz = z - C.z, cy = Math.cos(C.yaw), sy = Math.sin(C.yaw), X = dx * cy - dz * sy, Z = dx * sy + dz * cy, cp = Math.cos(C.pitch), sp = Math.sin(C.pitch), d = dy * sp - Z * cp; return [X / (d * t * C.asp), (dy * cp + Z * sp) / (d * t), d]; };      // −1…1 по экрану и даль
-  const scr = (p) => { const q = W.project(p[0], p[1], p[2]); return [(q[0] + 1) / 2 * W.px, (1 - q[1]) / 2 * W.py, q[2]]; }; W.screen = scr;
+window.makePlay = function (RAPIER, kit, elephant) {
+  const W = { kit, t: 0, px: 390, py: 844, ev: [], items: [], cam: { x: 0, y: 1.8, z: 0.3, pitch: 0, yaw: 0, fov: 62, asp: 390 / 844 }, film: null, over: '', threads: [], thrA: 0, lamp: [0, -9, 0, 0], rev: 1, live: false, tip: null, look: null };
+  const say = (e, o) => { W.ev.push(Object.assign({ e }, o)); };
+  let g = null, R = null, H = null, B = null, plan = [], hand = null, pairs = [], tosses = [], act = new Set();
 
   // ---------- уровень ----------
-  W.load = (n) => {
-    const L = W.L = makeLevel(kit, n), S = W.S = start(L); heap = W.heap = makeHeap(kit, L); W.n = n; W.M = heap.N; W.N = heap.N + L.P.length; const N = W.N; W.P = new Float32Array(N * 3); W.Q = new Float32Array(N * 4); W.Z = new Float32Array(N); W.vis = new Uint8Array(N); W.mv = new Uint8Array(N).fill(1); W.air = new Uint8Array(N); W.fl = new Float32Array(N); W.ow = new Uint8Array(N); W.ty = new Uint8Array(N); W.glow = new Float32Array(L.P.length); W.dirt = new Float32Array(L.P.length); W.pm = new Uint8Array(L.P.length); W.jn = Array(L.P.length).fill(null); W.held = new Uint8Array(L.P.length); W.L.P.forEach((e, j) => { W.dirt[j] = e.up.length ? 0.62 : 0; }); W.skin = L.things.map((t) => t.skin); W.kGlow = new Float32Array(L.K); W.kDust = new Float32Array(L.K).fill(1); W.kUp = new Float32Array(L.K);
-    rest = new Float32Array(N * 7); from = new Float32Array(N * 7); mo = new Uint8Array(N); t0 = new Float32Array(N); du = new Float32Array(N).fill(1); hp = new Float32Array(N); act = []; jobs = []; gone = Array(L.K).fill(0); plan.length = 0; W.comps = Array(8).fill(null); W.stands = []; W.wholes = W.wholes.filter((w) => w.keep); W.hold = W.hintOn = W.magnet = null; W.threads = []; W.thrA = 0; W.over = ''; W.busy = 0; W.streak = 0; finale = false; for (const k in slots) slots[k].used = 0; W.honor = 0; Object.assign(W.stats, { t: 0, wrong: 0, hints: 0, extra: 0, best: 0, taps: 0 });
-    for (let i = 0; i < heap.N; i++) { W.ow[i] = heap.k[i]; W.ty[i] = heap.t[i]; W.Z[i] = heap.s[i]; } L.P.forEach((e, j) => { const i = heap.N + j; W.ow[i] = e.k; W.ty[i] = e.t; W.Z[i] = e.s; }); left = leftAt(L, 0); layHeap(kit, L, heap, F, 0, gone, S, rest); W.pads(true); W.coreF = [left, left]; W.coreRev = (W.coreRev || 0) + 1; W.coreMix = 0; W.coreT = null; still(); return L;
-  };
-  function still() { for (let i = 0; i < W.N; i++) { const j = i - W.M, on = j < 0 || W.L.P[j].l <= W.S.g; W.vis[i] = on ? 1 : 0; if (j >= 0) W.pm[j] = on ? 1 : 0; mo[i] = 0; atRest(i); } W.rev++; }
-  function atRest(i) { const o = i * 7; pose(i, [rest[o], rest[o + 1], rest[o + 2]], [rest[o + 3], rest[o + 4], rest[o + 5], rest[o + 6]]); }
-  W.pads = (now) => { const [L, r, s] = PADS[clamp(W.S.st.length, 2, 8)]; L.forEach(([x, z], n) => { const a = W.stands[n] || (W.stands[n] = { x, z, r: 0, s, g: 0, pop: now ? 1 : 0 }); a.tx = x; a.tz = z; a.tr = r; a.ts = s; if (now) { a.x = x; a.z = z; a.r = r; a.s = s; } }); W.stands.length = L.length; };
-
-  // ---------- движение осколков горы ----------
-  function sendRest(i, delay, dur) { const o = i * 7, k = i * 3, q = i * 4; from[o] = W.P[k]; from[o + 1] = W.P[k + 1]; from[o + 2] = W.P[k + 2]; from[o + 3] = W.Q[q]; from[o + 4] = W.Q[q + 1]; from[o + 5] = W.Q[q + 2]; from[o + 6] = W.Q[q + 3]; t0[i] = W.t + delay; du[i] = dur; if (!mo[i]) act.push(i); mo[i] = 1; }
-  function stepAct() {
-    const P = W.P, Q = W.Q; let n = 0, land = 0, lx = 0; for (let a = 0; a < act.length; a++) {
-      const i = act[a], m = mo[i]; if (m !== 1 && m !== 2 && m !== 4) { if (m) act[n++] = i; continue; } const u = (W.t - t0[i]) / du[i], o = i * 7, k = i * 3, q = i * 4; if (u <= 0) { act[n++] = i; continue; } if (!W.vis[i]) W.vis[i] = 1;
-      if (u >= 1) { atRest(i); mo[i] = 0; continue; } act[n++] = i; const b = m === 2 ? 0.74 : m === 4 ? 0.84 : 0.8, dy = from[o + 1] - rest[o + 1]; let w = u / b, y, h; if (m === 4) { if (w < 1) { h = w * (1.5 - 0.5 * w); y = from[o + 1] - dy * w + hp[i] * 4 * w * (1 - w); } else { h = 1; const e = (u - b) / (1 - b); y = rest[o + 1] + Math.min(0.03, hp[i] * 0.2) * 4 * e * (1 - e); if (u - b < 0.05) { land++; lx += P[k]; } } } else if (w < 1) { h = m === 2 ? w : w * w * (3 - 2 * w); y = rest[o + 1] + dy * (1 - w * w); } else { h = 1; const e = (u - b) / (1 - b); y = rest[o + 1] + Math.min(m === 2 ? 0.07 : 0.02, Math.abs(dy) * 0.09) * 4 * e * (1 - e); if (u - b < 0.05) { land++; lx += P[k]; } }
-      P[k] = from[o] + (rest[o] - from[o]) * h; P[k + 1] = y; P[k + 2] = from[o + 2] + (rest[o + 2] - from[o + 2]) * h; const x0 = from[o + 3], y0 = from[o + 4], z0 = from[o + 5], w0 = from[o + 6], x1 = rest[o + 3], y1 = rest[o + 4], z1 = rest[o + 5], w1 = rest[o + 6], g = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0 ? -1 : 1, e = m === 1 ? h : Math.min(1, u / b); const qx = x0 + (x1 * g - x0) * e, qy = y0 + (y1 * g - y0) * e, qz = z0 + (z1 * g - z0) * e, qw = w0 + (w1 * g - w0) * e, l = 1 / Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw + 1e-12); Q[q] = qx * l; Q[q + 1] = qy * l; Q[q + 2] = qz * l; Q[q + 3] = qw * l; W.mv[i] = 1;
-    } act.length = n; if (n) W.rev++; W.live = n > 0 || jobs.length > 0; if (land) say('patter', { n: land, x: lx / land, big: mo[act[0]] === 2 || mo[act[0]] === 4 });
-  }
-  W.rain = () => {      // «Бах»: посуда сыплется сверху и вырастает гора
-    act = []; for (let i = 0; i < W.N; i++) { if (i >= W.M && W.L.P[i - W.M].l > 0) continue; const o = i * 7, h = 1.5 + R() * 1.1, a = R() * 6.28; from[o] = rest[o] * 0.8 + (R() - 0.5) * 0.5; from[o + 1] = rest[o + 1] + h; from[o + 2] = rest[o + 2] * 0.9 - 0.15 + (R() - 0.5) * 0.4; const q = qMul(qAxis(Math.cos(a), 0, Math.sin(a), 2 + R() * 2.5), [rest[o + 3], rest[o + 4], rest[o + 5], rest[o + 6]]); from.set(q, o + 3); t0[i] = W.t + (i < W.M ? i / W.M : 1.02) * PLAY.RAIN + R() * 0.12; du[i] = 0.44 + R() * 0.12; mo[i] = 2; W.vis[i] = 0; act.push(i); } W.coreF = [0, left]; W.coreRev++; W.coreT = [W.t + 0.35, PLAY.RAIN]; W.rev++; W.dust = W.dustT = 0; say('rain'); W.busy = W.t + PLAY.RAIN + 0.9;
-  };
-
-  // ---------- заставка (src/intro.js): гору убрать, пустить осколок с места удара, вернуть обычное начало уровня ----------
-  W.bare = () => { act = []; W.vis.fill(0); mo.fill(0); W.coreF = [0, left]; W.coreRev++; W.coreMix = 0; W.coreT = null; W.dust = W.dustT = 0; W.rev++; };
-  W.fly = (i, p, q, at, dur, hop) => { const o = i * 7; from[o] = p[0]; from[o + 1] = p[1]; from[o + 2] = p[2]; from[o + 3] = q[0]; from[o + 4] = q[1]; from[o + 5] = q[2]; from[o + 6] = q[3]; t0[i] = at; du[i] = dur; hp[i] = hop; mo[i] = 4; W.vis[i] = 0; act.push(i); };
-  W.settle = () => { act = []; W.wholes.length = 0; W.coreF = [left, left]; W.coreRev++; W.coreMix = 0; W.coreT = null; still(); };
-
-  // ---------- «вжух»: узор вылетает из горы, собирается на лету и встаёт на полки ----------
-  function vzhuh(k) {
-    const Z = PLAY.VZ, mine = heap.items.map((m, x) => [m, x]).filter(([m]) => m.k === k), n = mine.length; W.busy = W.t + Z.FREE; finale = won(W.L, W.S); mine.sort((a, b) => (b[0].r - rest[b[0].first * 7 + 1] * -0.8) - (a[0].r - rest[a[0].first * 7 + 1] * -0.8)); say('done', { k, last: finale });
-    W.at(Z.WAKE, () => { W.kUp[k] = 1; say('wake', { k }); W.view(finale ? 'wide' : 'wide', 6.5); });
-    mine.forEach(([m], x) => { const h = kit.shapes[m.h].name, L = slots[h], s = L.used < L.length && m.r < 0.72 ? L[L.used++] : null, v = n > 1 ? x / (n - 1) : 0.5, a = x * 2.39996, r = 0.20 + 0.46 * Math.sqrt(((x * 7) % 41) / 41), side = x % 2 ? 1 : -1; jobs.push({ a, r, y0: -0.26 + 0.62 * ((x * 13) % 29) / 29 + v * 0.12, m, k, s, t0: W.t + Z.LIFT + Z.SPREAD * x / n, T1: Z.GATHER * (0.9 + m.r * 0.3), T2: Z.FLY * (s ? 0.9 + m.r * 0.35 : 0.8), sp: (m.r - 0.5) * 5, side, go: 0, w: null }); });
-    W.at(Z.SINK, () => { gone[k] = 1; sink(); });
-    if (!finale) { W.at(Z.HOME, () => { W.view('work', 6.2); }); W.at(Z.FREE, () => { say('free', {}); check(); }); } else { W.at(2.3, () => { W.view('win', 3.4); }); W.at(3.3, () => { W.over = 'win'; say('win', {}); }); }
-  }
-  function sink() {      // гора оседает: новые места всем, кто остался, и новый слой кусков
-    const L = W.L, S = W.S, f0 = left; left = leftAt(L, S.g); if (S.g < L.K) layHeap(kit, L, heap, F, S.g, gone, S, rest); W.coreF = [f0, left]; W.coreRev++; W.coreT = [W.t, 0.75];
-    for (let i = 0; i < W.N; i++) { const j = i - W.M; if (j >= 0) { if (W.pm[j] === 0 && L.P[j].l <= S.g) { W.pm[j] = 1; W.vis[i] = 1; mo[i] = 0; atRest(i); W.glow[j] = 1; } else if (W.pm[j] === 1) sendRest(i, 0.12 + 0.2 * Math.abs(W.P[i * 3]), 0.62); else if (W.pm[j] === 3) W.jn[j].to = 1; continue; } if (gone[W.ow[i]] || !W.vis[i]) continue; const o = i * 7, d = Math.abs(W.P[i * 3 + 1] - rest[o + 1]); sendRest(i, 0.05 + 0.24 * Math.min(1, Math.hypot(W.P[i * 3], W.P[i * 3 + 2] + 1.4)) + R() * 0.12, 0.34 + Math.min(0.4, d * 1.1) + R() * 0.1); } W.shake(0.5); say('sink', { g: S.g });
-  }
-  function stepJobs(dt) {
-    if (!jobs.length) return; const g = W.magnet, C = W.core3 || (W.core3 = [0, 1.18, -1.12]), G = g ? [clamp(g[0], -0.5, 0.5), clamp(g[1], 0.7, 1.6), -0.95] : [0, 1.18, -1.12]; for (let e = 0; e < 3; e++) C[e] += (G[e] - C[e]) * (1 - Math.exp(-dt * 8)); let n = 0; const P = W.P, Q = W.Q;
-    for (const J of jobs) {
-      const u = W.t - J.t0; if (u < 0) { jobs[n++] = J; continue; } const m = J.m, S = kit.shapes[m.h], i0 = m.first;
-      if (!J.go) { J.go = 1; for (let p = 0; p < m.n; p++) { const i = i0 + p, o = i * 7; from[o] = P[i * 3]; from[o + 1] = P[i * 3 + 1]; from[o + 2] = P[i * 3 + 2]; from[o + 3] = Q[i * 4]; from[o + 4] = Q[i * 4 + 1]; from[o + 5] = Q[i * 4 + 2]; from[o + 6] = Q[i * 4 + 3]; mo[i] = 3; W.air[i] = 1; } say('lift', { x: P[i0 * 3], y: P[i0 * 3 + 1], z: P[i0 * 3 + 2], k: J.k }); }
-      const a = J.sp * u, th = J.a + (W.t - J.t0 < J.T1 ? W.t : J.tf || (J.tf = W.t)) * 2.7, rr = J.r * (1 - 0.25 * clamp(u / J.T1, 0, 1)), hx = C[0] + Math.cos(th) * rr * 1.18, hy = C[1] + J.y0 + Math.min(u, J.T1) * 0.34, hz = C[2] + Math.sin(th) * rr * 0.62, sy = Math.sin(a / 2), cy = Math.cos(a / 2), sc = m.s;
-      if (u < J.T1) { jobs[n++] = J; const c2 = Math.cos(a), s2 = Math.sin(a); for (let p = 0; p < m.n; p++) { const i = i0 + p, o = i * 7, A = S.at[p], w = clamp((u / J.T1) * 1.22 - 0.22 * ((p * 7 + i0) % 11) / 11, 0, 1), e = w * w * (3 - 2 * w), arc = Math.sin(w * Math.PI) * 0.16, X = hx + (A[0] * c2 + A[2] * s2) * sc, Y = hy + A[1] * sc, Z = hz + (A[2] * c2 - A[0] * s2) * sc; P[i * 3] = from[o] + (X - from[o]) * e + Math.sin(w * 3.1416) * 0.10 * Math.cos(i); P[i * 3 + 1] = from[o + 1] + (Y - from[o + 1]) * e + arc; P[i * 3 + 2] = from[o + 2] + (Z - from[o + 2]) * e + arc * 0.4; const g0 = from[o + 4] * sy + from[o + 6] * cy < 0 ? -1 : 1, x1 = from[o + 3] * (1 - e), y1 = from[o + 4] * (1 - e) + sy * g0 * e, z1 = from[o + 5] * (1 - e), w1 = from[o + 6] * (1 - e) + cy * g0 * e, l = 1 / Math.sqrt(x1 * x1 + y1 * y1 + z1 * z1 + w1 * w1 + 1e-12); Q[i * 4] = x1 * l; Q[i * 4 + 1] = y1 * l; Q[i * 4 + 2] = z1 * l; Q[i * 4 + 3] = w1 * l; W.mv[i] = 1; } continue; }
-      if (!J.w) { for (let p = 0; p < m.n; p++) { W.vis[i0 + p] = 0; mo[i0 + p] = 0; } J.w = { on: true, h: m.h, skin: W.skin[J.k], p: [hx, hy, hz], q: [0, sy, 0, cy], s: sc, flash: 1, glow: 0.5 }; J.o = [hx, hy, hz]; J.q = [0, sy, 0, cy]; J.tg = [-Math.sin(th) * 0.34 * 1.18, 0.12, Math.cos(th) * 0.34 * 0.62]; W.wholes.push(J.w); say('form', { x: hx, y: hy, z: hz, k: J.k, h: m.h }); }
-      const v = clamp((u - J.T1) / J.T2, 0, 1), w = J.w, e = v * v * (3 - 2 * v), B = J.s ? J.s.p : [J.side * 1.9, 1.35 + m.r * 0.5, -1.7], M = [J.o[0] + J.tg[0] + (B[0] - J.o[0]) * 0.30, Math.max(J.o[1] + J.tg[1], B[1] + 0.10), J.o[2] + J.tg[2] + (B[2] - J.o[2]) * 0.35], b0 = (1 - e) * (1 - e), b1 = 2 * e * (1 - e), b2 = e * e; for (let c = 0; c < 3; c++) w.p[c] = J.o[c] * b0 + M[c] * b1 + B[c] * b2; w.q = qLerp(J.q, J.s ? J.s.q : J.q, e); w.s = sc + ((J.s ? J.s.s : sc) - sc) * e; w.flash = Math.max(0, 1 - (u - J.T1) * 4); w.glow = 0.5 * (1 - v);
-      if (v < 1) { jobs[n++] = J; continue; } if (J.s) { w.p = B.slice(); w.q = J.s.q; w.flash = 0.25; w.fade = 1; say('shelf', { x: B[0], y: B[1], z: B[2] }); } else { w.on = false; say('away', { x: J.side }); }
-    } jobs.length = n; W.live = true; W.rev++; if (!n) { W.live = act.length > 0; W.wholes = W.wholes.filter((w) => w.on); }
-  }
-
-  // ---------- вещи на подставках ----------
-  const flatQ = (S, yaw) => qMul(qAxis(1, 0, 0, S.flat ? 0.80 : -0.20), qAxis(0, 1, 0, yaw));      // плоские — лицом к игроку, остальные чуть откинуты: узор снаружи
-  function face(S, m, inv) { let x = 0, z = 0; for (let p = 0; p < S.n; p++) if (m >> p & 1) { x += S.at[p][0]; z += S.at[p][2]; } if (Math.hypot(x, z) < 0.004) return null; return S.flat || inv ? Math.atan2(x, -z) : Math.atan2(-x, z); }      // поворот, при котором эти куски смотрят на игрока; у плоских — вверх, откуда прилетает осколок
-  const near = (a, b) => { let d = (b - a) % 6.2831853; if (d > Math.PI) d -= 6.2831853; if (d < -Math.PI) d += 6.2831853; return a + d; };
-  const compP = (c, S, st) => [st.x, DESK.Y + 0.021 + (S.flat ? S.r * c.s * Math.sin(0.80) + 0.006 : 0) + 0.004 * Math.sin(W.t * 1.7 + c.id) + c.up, st.z + (S.flat ? 0.0 : 0)];
-  function newComp(n, k, m) { const S = kit.shapes[W.L.things[k].h], y = S.flat ? 0 : face(S, m) || 0; return { id: uid++, n, k, h: S.h, skin: W.skin[k], m, yaw: y, yv: 0, s: S.st * W.stands[n].s, p: [0, 0, 0], q: [0, 0, 0, 1], seams: [], ghost: 0, call: 0, flash: 0, pop: 0, up: 0 }; }
-  function stepComps(dt) {
-    const H = W.hold; W.comps.forEach((c, n) => { const a = W.stands[n]; if (!c || !a) return; const S = kit.shapes[c.h], own = H && H.fit.includes(n), hint = W.hintOn && W.hintOn.to === n; let want = null; if (own) { const f = face(S, 1 << W.L.P[H.j].p); if (f !== null) want = f; } else if (!S.flat) { const f = face(S, c.m); if (f !== null) want = f + 0.16 * Math.sin(W.t * 0.9 + c.id); } else want = 0.05 * Math.sin(W.t * 0.8 + c.id);
-      if (want !== null) { const d = near(c.yaw, want) - c.yaw, w = own ? 13 : 5; c.yv += (w * w * d - 2 * w * 0.9 * c.yv) * dt; c.yaw += c.yv * dt; } else { c.yv *= Math.exp(-dt * 6); c.yaw += c.yv * dt; } c.pop = Math.max(0, c.pop - dt * 3.6); c.flash = Math.max(0, c.flash - dt * 2.2); c.ghost += ((c.done ? 0 : 1) - c.ghost) * (1 - Math.exp(-dt * 6)); c.call += ((own || hint ? 1 : 0) - c.call) * (1 - Math.exp(-dt * 12)); for (const q of c.seams) q.hot = Math.max(0, q.hot - dt * 0.75);
-      c.s = S.st * a.s * (1 + 0.075 * Math.sin(c.pop * Math.PI * 2.0) * c.pop); c.p = compP(c, S, a); c.q = flatQ(S, c.yaw); });
-    W.stands.forEach((a, n) => { const e = 1 - Math.exp(-dt * 9), H2 = W.hold, free = !W.comps[n] && openStand(W.S, n), on = H2 && !H2.fit.length && free ? (H2.aim === n ? 1 : 0.35) : W.hintOn && W.hintOn.to === n && free ? 0.8 : 0; a.x += (a.tx - a.x) * e; a.z += (a.tz - a.z) * e; a.r += (a.tr - a.r) * e; a.s += (a.ts - a.s) * e; a.g += (on - a.g) * (1 - Math.exp(-dt * 12)); a.bad = Math.max(0, (a.bad || 0) - dt * 2.4); });
-  }
-  const placeOf = (c, p) => { const S = kit.shapes[c.h], a = S.at[p]; return add3(c.p, qRot(c.q, [a[0] * c.s, a[1] * c.s, a[2] * c.s])); }; W.placeOf = placeOf;
-
-  // ---------- куски образцов ----------
-  function stepPieces(dt) {
-    const L = W.L; for (let j = 0; j < L.P.length; j++) {
-      const m = W.pm[j], i = W.M + j, e = L.P[j]; if (W.glow[j] > 0 && !(W.hintOn && W.hintOn.i === j)) W.glow[j] = Math.max(0, W.glow[j] - dt * 0.9); if (W.fl[i] > 0) W.fl[i] = Math.max(0, W.fl[i] - dt * 3); if (m === 1) { const b = canTake(L, W.S, j) ? 0 : 0.62; if (!b && W.held[j] && W.dirt[j] > 0.5) { W.held[j] = 0; W.glow[j] = 1; say('open', { j, x: W.P[i * 3], y: W.P[i * 3 + 1], z: W.P[i * 3 + 2] }); } if (b) W.held[j] = 1; W.dirt[j] += (b - W.dirt[j]) * (1 - Math.exp(-dt * 7)); } if (m < 3 || m > 5) continue; const J = W.jn[j]; if (!J) continue;
-      if (m === 3) { const k = (W.t - J.t0) / J.du, o = i * 7, to = [rest[o], rest[o + 1], rest[o + 2]], q = [rest[o + 3], rest[o + 4], rest[o + 5], rest[o + 6]]; if (k >= 1) { W.pm[j] = 1; W.air[i] = 0; pose(i, to, q, e.s); W.rev++; W.jn[j] = null; say('drop', { x: to[0], y: to[1], z: to[2] }); continue; } const u = out(k), p = lerp3(J.p, to, u); p[1] += Math.sin(k * Math.PI) * 0.10; pose(i, p, qLerp(J.q, q, u), mix(J.s, e.s, u)); }
-      else { const c = W.comps[J.n]; if (!c || J.c !== c) continue; const to = placeOf(c, e.p); if (m === 5) { const k = (W.t - J.t0) / J.du; if (k >= 1) { W.pm[j] = 4; pose(i, to, c.q, c.s); land(j, c, J); } else { const u = J.fast ? k * k : smooth(k), p = lerp3(J.p, to, u); p[1] += Math.sin(k * Math.PI) * (J.lift || 0); pose(i, p, qLerp(J.q, c.q, Math.min(1, u * 1.3)), mix(J.s, c.s, u)); } } else pose(i, to, c.q, c.s); }
+  W.load = (n, heap, past) => {
+    if (g) g.G.free();
+    const L = levelOf(n);
+    R = mulberry32(L.seed + (past ? past.B.length : 0));
+    g = makeGame(RAPIER, kit, heap, L, elephant, R, W.cam.asp, past);
+    B = g.B;
+    H = kit.shapes.map((S) => ({ S, s: S.st * heap.K }));
+    const slope = heap.S || [], N = B.length + slope.length, count = kit.shapes.map(() => 0);      // море вокруг горы — для общих планов, его не разбирают
+    for (const b of B) count[b.h] += 0.5;
+    Object.assign(W, {
+      n, L, g, heap, N, K: heap.K, shelves: makeShelves(kit, count), items: [], over: '', film: null, tip: null, look: null, threads: [], thrA: 0,
+      P: new Float32Array(N * 3), Q: new Float32Array(N * 4), Z: new Float32Array(N), T: new Uint8Array(N), skin: new Uint8Array(N),
+      on: new Uint8Array(N), air: new Uint8Array(N), near: new Uint8Array(N), mv: new Uint8Array(N), flash: new Float32Array(N), glow: new Float32Array(N),
+      stats: { t: past ? past.t : 0, best: 0, wrong: 0, hints: 0 },
+    });
+    used = kit.shapes.map(() => 0);
+    plan = []; pairs = []; tosses = []; act = new Set(); hand = null;
+    Object.assign(st, { run: 0, streak: 0, last: -9, idle: 0, glove: 0, sneezing: false, wide: 0, wideTo: 0, shake: 0, acc: 0, cheat: 0, tip: null, k: 0 });
+    // в руке и на полке размер вещей не зависит от того, крупная гора или мелкая
+    W.grow = Math.pow(1.27 / heap.K, 0.6);
+    for (const b of B) {
+      W.T[b.i] = b.h * 2 + b.side;
+      W.skin[b.i] = b.k;
+      if (b.body) { W.on[b.i] = 1; const [p, q] = g.G.pose(b); W.place(b, p, q, H[b.h].s, 0); }
     }
+    slope.forEach((p, k) => {
+      const i = B.length + k, pal = L.pal[Math.min(L.pal.length - 1, Math.floor(k / slope.length * L.pal.length))];      // у горы узоры начала уровня, у берега — конца
+      W.T[i] = p[0] * 2 + p[1];
+      W.skin[i] = pal[k * 7 % pal.length];
+      W.P.set(p.slice(2, 5), i * 3);
+      W.Q.set(p.slice(5), i * 4);
+      W.Z[i] = H[p[0]].s;
+      W.mv[i] = 1;
+    });
+    // море лежит в файле от горы к берегу; show — сколько из него попадает в общий план чиха, ближе к камере уже не видно
+    W.slope = { from: B.length, n: slope.length, on: 0, moat: heap.moat || 0, show: slope.filter((p) => p[4] < 1.05).length };
+    brim = 1;
+    ebb = null;
+    gone = [];
+    st.sea = seaNow();
+    st.told = g.left;
+    if (past) for (const [h, k, i] of past.shelf) shelve(h, k, i, 1);
+    lod();
+    g.ev.length = 0;
+    W.rev++;
+    return W;
+  };
+  const st = {};
+  let used = [];
+  W.size = (h) => H[h].s;
+
+  // ---------- позы половинок для картинки ----------
+  W.place = (b, p, q, s, air) => {
+    const i = b.i;
+    W.P[i * 3] = p[0]; W.P[i * 3 + 1] = p[1]; W.P[i * 3 + 2] = p[2];
+    W.Q[i * 4] = q[0]; W.Q[i * 4 + 1] = q[1]; W.Q[i * 4 + 2] = q[2]; W.Q[i * 4 + 3] = q[3];
+    W.Z[i] = s;
+    W.mv[i] = 1;
+    W.air[i] = air;
+    b.vp = p; b.vq = q; b.vs = s;
+  };
+  // море отступает вместе с прогрессом, от берега к горе; в рабочем кадре его нет совсем
+  let ebb = null, gone = [], brim = 1;
+  const seaNow = () => Math.round(W.slope.show * g.left / g.all);
+  function sea(n) {
+    const S = W.slope;
+    if (n === S.on) return;
+    for (let k = Math.min(n, S.on); k < Math.max(n, S.on); k++) W.on[S.from + k] = k < n && (k >= S.moat || brim > 0) ? 1 : 0;
+    S.on = n;
+    W.rev++;
   }
-  function land(j, c, J) {      // кусок встал: щелчок, золото по шву
-    const e = W.L.P[j], S = kit.shapes[c.h], i = W.M + j, p = placeOf(c, e.p); if (J.quiet) return; W.fl[i] = J.click ? 1 : 0.45; let sx = 0; for (let b = 0; b < S.n; b++) if (b !== e.p && (c.m >> b & 1) && (S.A[e.p] >> b & 1) && !c.seams.some((q) => (q.a === e.p && q.b === b) || (q.b === e.p && q.a === b))) { c.seams.push({ a: e.p, b, hot: 1 }); sx++; }
-    if (J.join) for (let a = 0; a < S.n; a++) for (let b = a + 1; b < S.n; b++) if ((c.m >> a & 1) && (c.m >> b & 1) && (S.A[a] >> b & 1) && !c.seams.some((q) => q.a === a && q.b === b) && !c.seams.some((q) => q.a === b && q.b === a)) c.seams.push({ a, b, hot: 1 });
-    c.pop = 1; c.yv += J.click ? (R() - 0.5) * 2 : 0; say(J.click ? 'click' : 'set', { apart: !J.click && W.comps.some((o) => o && o !== c && o.h === c.h && o.skin === c.skin), x: p[0], y: p[1], z: p[2], k: e.k, streak: W.streak, n: J.n, merge: J.join, last: J.done }); if (J.done) complete(c);
+  // у самого подножия половинки краем попали бы в рабочий кадр: они вырастают, когда камера уже отъехала
+  function moat(k) {
+    const S = W.slope;
+    if (k === brim) return;
+    brim = k;
+    for (let j = 0; j < S.moat; j++) { const i = S.from + j; W.on[i] = k > 0 && j < S.on ? 1 : 0; W.Z[i] = H[W.T[i] >> 1].s * k; }
+    W.rev++;
   }
-  function commit(j, n) {      // правило уже разрешило: переставить куски и запустить полёт
-    const L = W.L, S = W.S, e = L.P[j], r = place(L, S, j, n); if (!r) return null; const i = W.M + j; let c = W.comps[r.to]; if (!r.joined) c = W.comps[r.to] = newComp(r.to, e.k, 1 << e.p); else { c.m |= 1 << e.p; W.streak++; W.stats.best = Math.max(W.stats.best, W.streak); } if (!r.joined) W.streak = 0;
-    for (const x of r.from) { const o = W.comps[x]; c.m |= o.m; for (let q = 0; q < L.P.length; q++) if (W.jn[q] && W.jn[q].c === o) { W.jn[q] = { n: r.to, c, t0: W.t, du: PLAY.MERGE, p: V(W.P, W.M + q), q: Qt(W.M + q), s: W.Z[W.M + q], quiet: 1, lift: 0.05 }; W.pm[q] = 5; } c.seams.push(...o.seams.filter((s) => !c.seams.some((z) => z.a === s.a && z.b === s.b))); W.comps[x] = null; }
-    W.pm[j] = 5; W.air[i] = 1; W.jn[j] = { n: r.to, c, t0: W.t, du: r.joined ? (r.from.length ? PLAY.MERGE : PLAY.JOIN) : PLAY.SET, p: V(W.P, i), q: Qt(i), s: W.Z[i], click: r.joined, join: r.from.length > 0, done: r.done, fast: r.joined && !r.from.length, lift: r.joined ? 0 : 0.03 }; if (r.done) { c.done = true; W.busy = Math.max(W.busy, W.t + 0.5); } else W.at(PLAY.SET + 0.05, check); return r;      // тупик бывает и после щелчка: проверяем каждый ход, а после «вжуха» — в free
+  function recede() {      // на чихе видно, как оно уходит: крайние половинки вспыхивают и тают
+    const S = W.slope;
+    if (ebb) {
+      const k = (W.t - ebb.t) / PLAY.EBB[1], n = Math.round(mix(ebb.from, ebb.to, smooth(k))), at = [];
+      while (S.on > n) {
+        const i = S.from + --S.on;
+        gone.push([i, W.t, W.Z[i], W.P[i * 3 + 1]]);
+        W.air[i] = 1;
+        at.push([W.P[i * 3], W.P[i * 3 + 1], W.P[i * 3 + 2]]);
+      }
+      st.sea = n;
+      if (at.length) { W.rev++; say('ebb', { at, k: clamp(k, 0, 1) }); }
+      if (k >= 1) ebb = null;
+    }
+    gone = gone.filter(([i, t, z, y]) => {
+      const u = (W.t - t) / 0.30, on = u < 1 && S.on > 0;
+      W.Z[i] = on ? z * (1 - u * u) : z;
+      W.P[i * 3 + 1] = on ? y + 0.16 * u : y;
+      W.flash[i] = on ? 1 : 0;
+      if (!on) W.on[i] = W.air[i] = 0;
+      return on;
+    });
   }
-  function complete(c) {      // образец готов: звенит, кружится, подставка свободна, узор просыпается
-    const S = kit.shapes[c.h], w = { on: true, big: true, h: c.h, skin: c.skin, p: c.p.slice(), q: c.q.slice(), s: c.s, flash: 1, glow: 0.4, hero: 1 }; for (let j = 0; j < W.L.P.length; j++) if (W.jn[j] && W.jn[j].c === c) { W.pm[j] = 6; W.vis[W.M + j] = 0; W.jn[j] = null; } W.comps[c.n] = null; W.wholes.push(w); const a = c.p.slice(), q0 = c.q.slice(), s0 = c.s, T = W.t, n = W.honor++, K = W.L.K, u = K > 1 ? (n - (K - 1) / 2) : 0, end = [u * Math.min(0.2, 1.0 / Math.max(1, K - 1)), RACK.Y[3] + 0.002, RACK.Z[1] - 0.09], es = Math.min(0.95, 0.19 / Math.max(S.r * 2, S.hgt * 0.8)), eq = S.flat ? qAxis(1, 0, 0, 1.30) : [0, 0, 0, 1]; if (S.flat) end[1] += S.r * es * Math.sin(1.30);
-    const up = DESK.Y + 0.33; heroes.push((t) => { const k = t - T; if (k < 0.95) { const e = out(k / 0.7), sp = out(k / 0.95) * 6.2831853; w.p = [mix(a[0], a[0] * 0.55, e), mix(a[1], up - (S.flat ? 0 : S.hgt * s0 * 0.5), e), a[2]]; w.q = S.flat ? qMul(qAxis(0, 1, 0, sp), q0) : qMul(qAxis(0, 1, 0, sp), q0); w.s = s0 * (1 + 0.12 * e); w.flash = Math.max(0, 0.9 - k * 1.6) + 0.12 * Math.sin(k * 12) * (1 - k); return false; } const v = clamp((k - 0.95) / 0.85, 0, 1), e = v * v * (3 - 2 * v), p0 = [a[0] * 0.55, up - (S.flat ? 0 : S.hgt * s0 * 0.5), a[2]], M = [(p0[0] + end[0]) / 2, 2.15, -1.6], b0 = (1 - e) * (1 - e), b1 = 2 * e * (1 - e), b2 = e * e; for (let x = 0; x < 3; x++) w.p[x] = p0[x] * b0 + M[x] * b1 + end[x] * b2; w.q = qLerp(q0, eq, e); w.s = mix(s0 * 1.12, es, e); w.flash = v >= 1 ? 0.4 : 0; if (v >= 1) { w.p = end; w.fade = 1; say('hero', { x: end[0], y: end[1], z: end[2] }); } return v >= 1; }); vzhuh(c.k);
+  const hide = (b) => { W.on[b.i] = 0; };
+  // подробная сетка — только у тех, кого видно в рабочем кадре: остальные спрятаны в глубине горы
+  function lod() { for (const b of B) W.near[b.i] = W.air[b.i] || b.st === 1 || b.st === 5 || g.vis.has(b) || (g.seen - b.seen < 3 && b.known) ? 1 : 0; }
+  W.lod = lod;
+
+  // ---------- камера ----------
+  const D = RAD, wideOf = (v) => { const k = Math.pow(0.462 / W.cam.asp, 0.62); return { x: 0, y: v.y, z: v.z, yaw: 0, pitch: v.pitch * D, fov: 2 * Math.atan(Math.tan(v.fov * D / 2) * k) / D }; };
+  W.viewOf = (name) => (name === 'work' ? Object.assign({ x: 0, yaw: 0 }, g.cam) : wideOf(PLAY.VIEW[name]));
+  let view = 'title', from = null, move0 = 0, moveD = 1;
+  W.view = (name, d = 1.6) => { view = name; from = { ...W.cam }; move0 = W.t; moveD = d; if (!d) { from = null; aim(0); } };
+  Object.defineProperty(W, 'viewName', { get: () => view });
+  function aim(dt) {
+    const to = W.viewOf(view), k = from ? smooth((W.t - move0) / moveD) : 1, C = W.cam, wide = smooth(st.wide || 0), far = W.viewOf('whole'), a = st.shake * st.shake;
+    if (k >= 1) from = null;
+    for (const e of ['x', 'y', 'z', 'yaw', 'pitch', 'fov']) C[e] = mix(from ? mix(from[e], to[e], k) : to[e], far[e], wide);
+    if (view !== 'work') { C.x += Math.sin(W.t * 0.31) * 0.02; C.yaw -= Math.sin(W.t * 0.31) * 0.006; C.y += Math.sin(W.t * 0.23) * 0.01; }
+    C.x += Math.sin(W.t * 47) * 0.012 * a;
+    C.y += Math.sin(W.t * 39 + 1) * 0.010 * a;
+    st.shake = Math.max(0, st.shake - dt * 0.9);
   }
-  let heroes = [];
+  W.idleCam = aim;
+  // заставка: горы ещё нет, полки полны; потом каждая половинка на своём месте, полки пусты
+  W.bare = (items) => { moat(1); W.on.fill(0); W.slope.on = 0; W.items = items; W.live = false; W.rev++; };
+  W.settle = (poses) => {
+    for (const [b, [p, q]] of poses) { W.on[b.i] = 1; W.skin[b.i] = b.k; W.place(b, p, q, H[b.h].s, 0); }
+    W.on.fill(0, W.slope.from);
+    W.slope.on = brim = 0;
+    W.items = [];
+    W.live = false;
+    lod();
+    W.rev++;
+  };
+  W.shake = (v) => { st.shake = Math.max(st.shake, v); };
+  W.screen = (p) => {      // точка мира → [x, y, глубина] в пикселях кадра
+    const C = W.cam, t = Math.tan(C.fov * D / 2), dx = p[0] - C.x, dy = p[1] - C.y, dz = p[2] - C.z, c = Math.cos(C.pitch), s = Math.sin(C.pitch), d = dy * s - dz * c;
+    return [(dx / (d * t * C.asp) + 1) / 2 * W.px, (1 - (dy * c + dz * s) / (d * t)) / 2 * W.py, d];
+  };
+  const dirOf = (x, y) => { const C = W.cam, t = Math.tan(C.fov * D / 2), a = (x / W.px * 2 - 1) * t * C.asp, b = (1 - y / W.py * 2) * t, c = Math.cos(C.pitch), s = Math.sin(C.pitch); return [a, b * c + s, b * s - c]; };
+  const inFront = (x, y, d) => { const v = dirOf(x, y); return [W.cam.x + v[0] * d, W.cam.y + v[1] * d, W.cam.z + v[2] * d]; };
 
   // ---------- рука ----------
-  const HP = { a: [0.98, -1.0], b: [0.80, 0.0] };      // плоскость, по которой ходит кусок в руке: над склоном выше, над прилавком ниже
-  function handPoint(sx, sy) { const d = W.ray(sx / W.px * 2 - 1, 1 - sy / W.py * 2), C = W.cam, k = (HP.a[0] - HP.b[0]) / (HP.a[1] - HP.b[1]), h = HP.b[0] - k * HP.b[1], den = d[1] - k * d[2]; let t = den < -0.02 ? (h + k * C.z - C.y) / den : 2.2; t = clamp(t, 0.7, 2.4); return [C.x + d[0] * t, C.y + d[1] * t, C.z + d[2] * t]; }
-  W.pick = (sx, sy) => {      // какой кусок под пальцем: самый верхний, чей след накрывает точку; потом ближайший свободный рядом
-    const L = W.L, k = W.px / 390, C = W.cam, d = W.ray(sx / W.px * 2 - 1, 1 - sy / W.py * 2); let hit = -1, best = 1e9, nr = -1; for (let j = 0; j < L.P.length; j++) { if (W.pm[j] !== 1) continue; const i = W.M + j, e = L.P[j], T = kit.types[e.t], q = Qt(i), n = qRot(q, [T.up[0] * T.face, T.up[1] * T.face, T.up[2] * T.face]), P = V(W.P, i), den = n[0] * d[0] + n[1] * d[1] + n[2] * d[2]; if (Math.abs(den) > 0.05) { const t = ((P[0] - C.x) * n[0] + (P[1] - C.y) * n[1] + (P[2] - C.z) * n[2]) / den, h = [C.x + d[0] * t - P[0], C.y + d[1] * t - P[1], C.z + d[2] * t - P[2]], qi = [-q[0], -q[1], -q[2], q[3]], loc = qRot(T.flat[T.face > 0 ? 0 : 1], qRot(qi, h)); if (inHull(T.hull, loc[0] / e.s, loc[2] / e.s)) { if (hit < 0 || L.P[j].i < L.P[hit].i) hit = j; } } const s = scr(P), r = Math.hypot(s[0] - sx, s[1] - sy) - (canTake(L, W.S, j) ? 8 * k : 0); if (r < best) { best = r; nr = j; } }
-    if (hit >= 0 && canTake(L, W.S, hit)) return hit; if (nr >= 0 && best < PLAY.PICK * k && canTake(L, W.S, nr)) return nr; return hit >= 0 ? hit : -1;
+  function pick(x, y) {      // что под пальцем; рядом с пальцем вторая половинка той, что в руке, важнее
+    const L = new Map(), see = (dx, dy, w) => { const b = g.cast((x + dx) / W.px * 2 - 1, 1 - (y + dy) / W.py * 2); if (b && b.st < 2) L.set(b, Math.max(L.get(b) || 0, w)); };
+    see(0, 0, 10);
+    for (const [r, w] of [[9, 3], [18, 1]]) for (let k = 0; k < 8; k++) see(Math.cos(k * 0.785) * r, Math.sin(k * 0.785) * r, w);
+    if (hand) for (const [b, w] of L) if (g.fits(hand.b, b)) L.set(b, w + 20);
+    let best = null, top = 0;
+    for (const [b, w] of L) if (w > top) { top = w; best = b; }
+    return best;
+  }
+  function grab(b, id, x, y) {
+    const [p, q] = g.G.pose(b);
+    g.take(b);
+    act.delete(b);
+    hand = { b, id, x, y, x0: x, y0: y, vx: 0, vy: 0, t: W.t, tm: W.t, p, q, v: [0, 0, 0], s: H[b.h].s, moved: 0, float: false, again: false, near: 0 };
+    g.hand = b;
+    W.flash[b.i] = 0.5;
+    W.rev++;
+    say('take', { p, h: b.h });
+  }
+  function toss(h, x, y, vx, vy) {      // половинка возвращается в гору туда, куда её бросили, и гора под ней шевелится
+    const hit = g.hit(x / W.px * 2 - 1, 1 - y / W.py * 2), v = dirOf(x, y), l = vLen(v), d = hit ? hit.timeOfImpact - 0.13 : 2.6, to = vAdd([W.cam.x, W.cam.y + 0.05, W.cam.z], v, d / l);
+    to[2] = clamp(to[2], -2.1, HEAP.FRONT - 0.10);
+    const w = wallX(to[2]) - 0.11;
+    to[0] = clamp(to[0], -w, w);
+    to[1] = Math.max(0.12, to[1]);
+    tosses.push({ b: h.b, t: W.t, a: h.p, q: h.q, s: h.s, to, v: [clamp(vx, -900, 900) * 0.0011, 0.1, -0.5 - clamp(-vy, 0, 900) * 0.0010] });
+    g.hand = null;
+  }
+  function match(h, b) {      // вторая прыгает навстречу
+    const a = h.b, [p, q] = [b.vp, b.vq], c = W.screen(p), e = W.screen(h.p);
+    g.take(b);
+    act.delete(b);
+    st.streak = W.t - st.last < PLAY.STREAK ? st.streak + 1 : 1;
+    st.last = W.t;
+    W.stats.best = Math.max(W.stats.best, st.streak);
+    st.idle = 0;
+    st.tip = null;
+    g.hand = null;
+    if (hand === h) hand = null;
+    const at = inFront(clamp((c[0] + e[0]) / 2, W.px * 0.24, W.px * 0.76), clamp((c[1] + e[1]) / 2 - 14, W.py * 0.24, W.py * 0.80), PLAY.HAND * 1.04);
+    pairs.push({ a, b, h: a.h, k: a.k, t: W.t, at, A: [h.p, h.q, h.s], B: [p, q, H[b.h].s], sa: a.side, yaw: kit.shapes[a.h].sides[a.side].yaw, streak: st.streak, item: null });
+    g.join(a, b);
+    W.rev++;
+    if (st.glove <= 0 && ++st.run >= PLAY.GLOVE[0]) { st.run = 0; W.at(0.35, () => { st.glove = PLAY.GLOVE[1]; say('glove'); }); }
+  }
+  // вторая половинка для перчатки: сначала та, что видна, потом любая из глубины
+  function mateFor(b) {
+    const L = g.mates(b), s = W.screen(b.vp), far = (m) => { const p = W.screen(m.vp); return Math.hypot(p[0] - s[0], p[1] - s[1]); };
+    return L.sort((x, y) => far(x) - far(y))[0] || B.find((m) => m.st < 2 && !m.rear && m.known && g.fits(b, m)) || null;
+  }
+  Object.defineProperties(W, { hold: { get: () => hand }, glove: { get: () => st.glove }, blocked: { get: () => !!W.film || W.over !== '' || view !== 'work' || !!from || st.wide > 0.02 || st.wideTo > 0 } });
+  W.down = (id, x, y) => {
+    if (W.blocked) return 'busy';
+    st.idle = 0;
+    if (hand && !hand.float) return 'busy';
+    if (hand) {      // касание по самой половинке — снова взять её пальцем
+      const s = W.screen(hand.p);
+      if (Math.hypot(s[0] - x, s[1] - y) < 58) { Object.assign(hand, { id, x, y, x0: x, y0: y, t: W.t, tm: W.t, moved: 0, float: false, again: true, vx: 0, vy: 0 }); return 'again'; }
+    }
+    const b = pick(x, y);
+    if (!b) return 'miss';
+    const back = () => { const o = hand; hand = null; toss(o, W.px * 0.5 + (o.b.i % 5 - 2) * 34, W.py * 0.66, 0, 0); };
+    if (st.glove > 0) {
+      const m = mateFor(b);
+      if (m) { if (hand) back(); grab(b, id, x, y); match(hand, m); return 'glove'; }
+    }
+    if (hand) {
+      if (g.fits(hand.b, b)) { match(hand, b); return 'match'; }
+      W.stats.wrong++;
+      back();
+      say('nope');
+    }
+    grab(b, id, x, y);
+    return 'take';
   };
-  function inHull(H, x, y) { let s = 0; for (let k = 0; k < H.length; k++) { const a = H[k], b = H[(k + 1) % H.length], c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); if (Math.abs(c) < 1e-9) continue; if (!s) s = c; else if (s * c < 0) return false; } return true; }
-  W.down = (id, sx, sy) => {
-    if (W.t < W.busy || W.over || W.mode !== 'play') { if (jobs.length && W.t < W.busy) { W.magnet = handPoint(sx, sy); W.mid = id; } return 'busy'; } if (W.hold) return 'held'; const j = W.pick(sx, sy); if (j < 0) return 'miss'; const L = W.L, S = W.S;
-    if (!canTake(L, S, j)) { const b = blockers(L, S, j); for (const x of b) { W.glow[x] = 1; W.wig = { j: x, t: W.t }; } W.wigs = b.map((x) => [x, W.t]); say('blocked', { j, by: b }); W.stats.wrong++; return 'blocked'; }
-    const fit = fits(L, S, j), e = L.P[j], i = W.M + j; W.hintOn = null; W.pm[j] = 2; W.air[i] = 1; W.fl[i] = 0.5; W.rev++; W.hold = { id, j, sx, sy, vx: 0, vy: 0, t: W.t, fit, aim: -1, p: V(W.P, i), v: [0, 0, 0], q: Qt(i), s: e.s, moved: 0, x0: sx, y0: sy }; say('take', { j, k: e.k, x: W.P[i * 3], y: W.P[i * 3 + 1], z: W.P[i * 3 + 2], fit: fit.length }); return 'take';
+  W.move = (id, x, y) => {
+    const h = hand;
+    if (!h || h.id !== id || h.float) return;
+    const dt = Math.max(0.004, W.t - h.tm);
+    h.vx = mix(h.vx, (x - h.x) / dt, 0.35);
+    h.vy = mix(h.vy, (y - h.y) / dt, 0.35);
+    h.tm = W.t;
+    h.x = x;
+    h.y = y;
+    h.moved = Math.max(h.moved, Math.hypot(x - h.x0, y - h.y0));
   };
-  W.move = (id, sx, sy) => { if (W.mid === id && W.magnet) W.magnet = handPoint(sx, sy); const H = W.hold; if (!H || H.id !== id) return; const dt = Math.max(0.004, W.t - (H.tm || W.t - 0.016)); H.vx = mix(H.vx, (sx - H.sx) / dt, 0.35); H.vy = mix(H.vy, (sy - H.sy) / dt, 0.35); H.tm = W.t; H.moved = Math.max(H.moved, Math.hypot(sx - H.x0, sy - H.y0)); H.sx = sx; H.sy = sy; };
-  W.up = (id, cancel) => {
-    if (W.mid === id) { W.magnet = null; W.mid = null; } const H = W.hold; if (!H || H.id !== id) return; W.hold = null; const j = H.j, k = W.px / 390, tap = H.moved < 10 * k && W.t - H.t < 0.35, fx = H.sx + clamp(H.vx, -2600, 2600) * 0.11, fy = H.sy + clamp(H.vy, -2600, 2600) * 0.11, desk = scr([0, DESK.Y, DESK.FAR])[1] - 34 * k, fling = H.vy > 750 * k && H.sy - H.y0 > 22 * k, on = (fy > desk || H.sy > desk || fling) && !tap && !cancel;      // бросок вниз — осколок долетит сам
-     if (tap) { W.stats.taps++; say('tap', { j }); }
-    if (on) { if (H.fit.length) { commit(j, nearStand(H.fit, fx, fy)); return; } const E = emptyStands(W.S); if (E.length) { const n = nearStand(E, fx, fy); if (n >= 0) { commit(j, n); return; } } W.stands.forEach((a, n) => { if (W.comps[n]) a.bad = 1; }); say('full', { j }); W.stats.wrong++; } else if (!tap) say('back', { j }); giveBack(j, H);
+  W.up = (id) => {
+    const h = hand;
+    if (!h || h.id !== id || h.float) return;
+    if (h.moved < 12 && (W.t - h.t >= PLAY.TAP || !h.again)) { h.float = true; h.ft = W.t; return; }
+    hand = null;
+    toss(h, h.x + clamp(h.vx, -1500, 1500) * 0.06, h.y - PLAY.LIFT * 0.6 + clamp(h.vy, -1500, 1500) * 0.06, h.vx, h.vy);
   };
-  function giveBack(j, H) { const i = W.M + j; W.pm[j] = 3; W.jn[j] = { t0: W.t, du: PLAY.BACK, p: V(W.P, i), q: Qt(i), s: W.Z[i] }; }
-  W.release = () => { const H = W.hold; if (H) { W.hold = null; giveBack(H.j, H); } W.magnet = null; };
-  function nearStand(L, x, y) { let b = -1, d = 1e9; for (const n of L) { const a = W.stands[n], s = scr([a.x, DESK.Y + 0.05, a.z]), r = Math.hypot(s[0] - x, s[1] - y); if (r < d) { d = r; b = n; } } return b; }
-  function stepHold(dt) {
-    const H = W.hold, k = W.px / 390; W.lamp[3] = 0; if (!H) { W.thrA *= Math.exp(-dt * 14); if (W.thrA < 0.03) W.threads = []; return; } const L = W.L, j = H.j, i = W.M + j, e = L.P[j], S = kit.shapes[e.h], T = kit.types[e.t], sy = H.sy - PLAY.LIFT * k, g = handPoint(H.sx, sy), w = 30; for (let c = 0; c < 3; c++) { H.v[c] += (w * w * (g[c] - H.p[c]) - 2 * w * H.v[c]) * dt; H.p[c] += H.v[c] * dt; }
-    let qT, sT, c = null, d = 1e9; if (H.fit.length) { let b = H.fit[0]; for (const n of H.fit) { const s = scr(placeOf(W.comps[n], e.p)), r = Math.hypot(s[0] - H.sx, s[1] - sy); if (r < d) { d = r; b = n; } } c = W.comps[b]; H.at = b; qT = c.q; sT = c.s * 1.04; } else { const E = emptyStands(W.S), n = E.length ? nearStand(E, H.sx, H.sy) : -1, a = W.stands[n >= 0 ? n : 0], s = n >= 0 ? scr([a.x, DESK.Y + 0.05, a.z]) : null; H.aim = s && Math.hypot(s[0] - H.sx, s[1] - H.sy) < 95 * k ? n : -1; qT = flatQ(S, S.flat ? 0 : face(S, 1 << e.p) || 0); sT = S.st * a.s * 1.04; }
-    const sw = qMul(qAxis(0, 0, 1, clamp(-H.v[0] * 0.22, -0.5, 0.5)), qAxis(1, 0, 0, clamp(H.v[2] * 0.16, -0.4, 0.4))); H.q = qLerp(H.q, qMul(sw, qT), 1 - Math.exp(-dt * 15)); H.s += (sT - H.s) * (1 - Math.exp(-dt * 13)); pose(i, H.p, H.q, H.s); W.lamp[0] = H.p[0]; W.lamp[1] = H.p[1] + 0.12; W.lamp[2] = H.p[2] + 0.16; W.lamp[3] = 0.5;
-    if (c) { const A = [], th = D.seams.shapes[e.h].thr, a = S.at[e.p]; for (let b = 0; b < S.n && A.length < 4; b++) if ((c.m >> b & 1) && (S.A[e.p] >> b & 1)) for (const pt of th[Math.min(e.p, b) + '-' + Math.max(e.p, b)] || []) if (A.length < 4) { const l = qRot(H.q, [(pt[0] - a[0]) * H.s, (pt[1] - a[1]) * H.s, (pt[2] - a[2]) * H.s]), m = qRot(c.q, [pt[0] * c.s, pt[1] * c.s, pt[2] * c.s]); A.push([H.p[0] + l[0], H.p[1] + l[1], H.p[2] + l[2], c.p[0] + m[0], c.p[1] + m[1], c.p[2] + m[2]]); } W.threads = A; W.thrA += (clamp(1.5 - d / (260 * k), 0.35, 1) - W.thrA) * (1 - Math.exp(-dt * 12)); if (d < PLAY.SNAP * k && H.moved > 6 * k) { W.hold = null; commit(j, H.at); } } else W.thrA *= Math.exp(-dt * 14);
+  W.release = () => { if (hand && !hand.float) { hand.float = true; hand.ft = W.t; } };      // касание прервали: звонок, шторка
+
+  function stepHand(dt) {
+    const h = hand;
+    W.lamp[3] = 0;
+    if (!h) { W.thrA *= Math.exp(-dt * 14); if (W.thrA < 0.03) W.threads = []; return; }
+    const b = h.b, S = kit.shapes[b.h], side = S.sides[b.side], k = W.px / 390, fx = h.float ? W.px / 2 : h.x, fy = h.float ? W.py * PLAY.FLOAT : h.y - PLAY.LIFT * k;
+    const to = inFront(clamp(fx, 26, W.px - 26), Math.max(fy, 60), PLAY.HAND), w = h.float ? 15 : 30;
+    for (let c = 0; c < 3; c++) { h.v[c] += (w * w * (to[c] - h.p[c]) - 2 * w * h.v[c]) * dt; h.p[c] += h.v[c] * dt; }
+    h.p = h.p.slice();
+    const sway = h.float ? 0.55 * Math.sin((W.t - h.ft) * 1.5) : 0, lean = qMul(qAxis(0, 0, 1, clamp(-h.v[0] * 0.2, -0.5, 0.5)), qAxis(1, 0, 0, clamp(-h.v[1] * 0.16, -0.4, 0.4)));
+    h.q = qLerp(h.q, qMul(lean, upright(kit, b.h, side.yaw + sway)), 1 - Math.exp(-dt * 13));
+    h.s += (H[b.h].s * W.grow * (h.float ? 1.12 : 1) - h.s) * (1 - Math.exp(-dt * 12));
+    W.place(b, h.p, h.q, h.s, 1);
+    W.lamp = [h.p[0], h.p[1] + 0.12, h.p[2] + 0.12, 0.35];
+    // вторая половинка рядом: светится, тянет нитями, а совсем близко прыгает сама
+    let best = null, near = 1e9;
+    const e = W.screen(h.p);
+    if (!h.float) for (const m of g.mates(b)) {
+      const s = W.screen(m.vp), d = Math.min(Math.hypot(s[0] - e[0], s[1] - e[1]), Math.hypot(s[0] - h.x, s[1] - h.y) + 14) / k;
+      if (d < near) { near = d; best = m; }
+    }
+    if (!best || near >= PLAY.NEAR) { h.near = 0; W.thrA *= Math.exp(-dt * 14); return; }
+    const n = h.near = clamp(1 - (near - PLAY.SNAP) / (PLAY.NEAR - PLAY.SNAP), 0, 1);
+    W.glow[best.i] = Math.max(W.glow[best.i], 0.35 + 0.65 * n);
+    const crack = (x, p, q, s) => S.crack.map((c) => vAdd(p, qRot(q, vAdd(c, S.sides[x.side].at, -1)), s)), A = crack(b, h.p, h.q, h.s), Z = crack(best, best.vp, best.vq, best.vs);
+    W.threads = A.map((a, i) => [...a, ...Z[i]]);
+    W.thrA += (0.35 + 0.65 * n - W.thrA) * (1 - Math.exp(-dt * 12));
+    if (near < PLAY.SNAP && h.moved > 8) match(h, best);
   }
 
-  W.force = (j, n) => { W.hold = null; return commit(j, n); };      // для проверок: ход без касания
+  // ---------- две половинки стали вещью: сошлись, золото растеклось, вещь улетела на полку ----------
+  function shelve(h, k, n, gold) {
+    const c = W.shelves.slots[h][n], it = { on: true, h, skin: k, p: c.p, q: c.q, s: c.s, gold, hot: 0, flash: 0, glow: 0, body: true, near: false, n };
+    used[h] = Math.max(used[h], n + 1);
+    W.items.push(it);
+    return it;
+  }
+  W.shelve = shelve;
+  function stepPairs(dt) {
+    for (const c of pairs) {
+      const S = kit.shapes[c.h], u = W.t - c.t, j = clamp(u / PLAY.JOIN, 0, 1), w = u - PLAY.JOIN, size = H[c.h].s * W.grow * 1.04;
+      if (!c.item && j >= 1) {
+        // двух одинаковых половинок не бывает: в миг стыка вторая становится недостающей
+        const other = c.a.side === c.b.side ? 1 - c.a.side : c.b.side;
+        W.T[c.b.i] = c.h * 2 + other;
+        c.b.side = other;
+        c.item = { on: true, h: c.h, skin: c.k, p: c.at, q: [0, 0, 0, 1], s: size, gold: 0.001, hot: 1, flash: 0, glow: 0, body: false, near: true };
+        W.items.push(c.item);
+        say('click', { p: c.at, streak: c.streak, s: W.screen(c.at) });
+      }
+      const q0 = upright(kit, c.h, c.yaw + easeOut(w / PLAY.SPIN) * 6.2831853), v = clamp((w - PLAY.SPIN * 0.8) / PLAY.FLY, 0, 1);
+      let p = [c.at[0], c.at[1] + 0.05 * easeOut(w / PLAY.SPIN), c.at[2]], q = q0, s = size * (1 + 0.13 * Math.sin(Math.PI * clamp(w / 0.22, 0, 1)));
+      if (v > 0) {
+        if (!c.slot) {
+          c.n = used[c.h]++;
+          c.slot = W.shelves.slots[c.h][c.n];
+          c.end = vAdd(c.slot.p, qRot(c.slot.q, S.mid.map((x) => x * c.slot.s)));
+          c.top = [(p[0] + c.end[0]) / 2, Math.max(p[1], c.end[1]) + 0.35, (p[2] + c.end[2]) / 2 + 0.3];
+        }
+        const e = smooth(v), a = (1 - e) * (1 - e), b = 2 * e * (1 - e), d = e * e;
+        p = [0, 1, 2].map((x) => p[x] * a + c.top[x] * b + c.end[x] * d);
+        q = qLerp(q0, c.slot.q, e);
+        s = mix(s, c.slot.s, e);
+      }
+      const gap = j < 1 ? 0.10 * (1 - j * j * j) : 0, e = smooth(j * 1.15), whole = c.item && w > PLAY.GOLD;
+      if (!whole) for (const [b, F] of [[c.a, c.A], [c.b, c.B]]) {
+        const d = S.sides[b === c.a || c.a.side !== b.side ? b.side : 1 - b.side], to = vAdd(p, qRot(q, [0, 1, 2].map((x) => (d.at[x] - S.mid[x]) * s + d.dir[x] * gap)));
+        if (j < 1) W.place(b, vMix(F[0], to, e), qLerp(F[1], q, easeOut(j)), mix(F[2], s, e), 1);
+        else { W.place(b, to, q, s, 1); W.flash[b.i] = Math.max(0, 0.6 - w * 2.6); }
+      }
+      if (c.item) {
+        const it = c.item;
+        it.p = vAdd(p, qRot(q, S.mid.map((x) => -x * s)));
+        it.q = q;
+        it.s = s;
+        it.gold = clamp(w / PLAY.GOLD, 0.001, 1);
+        it.hot = Math.max(0, 1 - (w - PLAY.GOLD * 0.7) * 2.4);
+        if (whole && !it.body) { it.body = true; hide(c.a); hide(c.b); }
+      }
+      if (v >= 1) {
+        c.done = true;
+        Object.assign(c.item, { p: c.slot.p, q: c.slot.q, s: c.slot.s, gold: 1, hot: 0, flash: 0.6, near: false, n: c.n });
+        say('shelf', { p: c.slot.p });
+      }
+    }
+    pairs = pairs.filter((c) => !c.done);
+    for (const it of W.items) if (it.flash > 0 && !pairs.some((c) => c.item === it)) it.flash = Math.max(0, it.flash - dt * 1.2);
+  }
+  function stepTosses() {
+    tosses = tosses.filter((c) => {
+      const u = (W.t - c.t) / 0.24, e = smooth(u), p = vMix(c.a, c.to, e);
+      p[1] += 0.10 * Math.sin(Math.PI * clamp(u, 0, 1));
+      W.place(c.b, p, c.q, mix(c.s, H[c.b.h].s, e), 1);
+      if (u < 1) return true;
+      g.put(c.b, c.to, c.q, c.v);
+      c.b.pp = c.b.cp = null;
+      W.rev++;
+      say('drop', { p });
+      return false;
+    });
+  }
 
-  // ---------- подсказка, проигрыш, ещё одна подставка ----------
-  W.hint = () => { if (W.t < W.busy || W.over || W.hold) return null; const b = bestMove(W.L, bOf(W.L, W.S)); if (!b) return null; const f = fits(W.L, W.S, b[0]), E = emptyStands(W.S), to = f.length ? f[0] : E.length ? E[0] : -1; W.hintOn = { i: b[0], to, t: W.t }; W.stats.hints++; return W.hintOn; };
-  function check() { if (W.over || W.t < W.busy - 0.01) return; if (lost(W.L, W.S)) { W.over = 'lose'; W.release(); say('lose', {}); W.view('lose', 3); } }
-  W.check = check; W.more = () => { addStand(W.S); W.pads(false); W.stats.extra++; W.over = ''; W.view('work', 5); say('stand', {}); };
-  W.setLeft = (g) => { left = leftAt(W.L, g); };
+  // ---------- такт физики и картинка тех, кто движется ----------
+  function physics(dt) {
+    st.acc = Math.min(st.acc + dt, HEAP.DT * 3);
+    let bump = 0, x = 0, hard = 0;
+    while (st.acc >= HEAP.DT) {
+      st.acc -= HEAP.DT;
+      for (const b of g.G.live) act.add(b);
+      g.step();
+      for (const b of act) { b.pp = b.cp; b.cp = b.st < 2 && b.body ? g.G.pose(b) : null; }
+      for (const b of g.G.live) {      // удары слышно по рывкам скорости
+        const v = b.body.linvel(), o = b.lv;
+        b.lv = [v.x, v.y, v.z];
+        const d = o ? Math.hypot(v.x - o[0], v.y - o[1], v.z - o[2]) : 0;
+        if (d > 0.42) { bump++; x += b.cp ? b.cp[0][0] : 0; hard = Math.max(hard, d); }
+      }
+    }
+    const a = st.acc / HEAP.DT;
+    for (const b of act) {
+      if (!b.cp) { act.delete(b); b.pp = b.lv = null; continue; }
+      const o = b.pp || b.cp;
+      if (b.st === 0 && vLen(vAdd(o[0], b.cp[0], -1)) < 1e-6) { W.place(b, b.cp[0], b.cp[1], H[b.h].s, 0); act.delete(b); b.pp = b.cp = b.lv = null; } else W.place(b, vMix(o[0], b.cp[0], a), qLerp(o[1], b.cp[1], a), H[b.h].s, 0);
+    }
+    for (const w of g.wave) if (w.on && w.p) W.place(w.b, w.p, w.r, H[w.b.h].s, 0);
+    W.live = act.size > 0 || g.wave.length > 0;
+    if (W.live) W.rev++;
+    if (bump) say('patter', { n: bump * 9, big: g.wave.length > 0 || act.size > 34, x: x / bump, hard });
+  }
+
+  // ---------- чих: слон набирает воздух, камера отъезжает, лавина идёт через его голову ----------
+  W.sneeze = (dry) => {
+    if (st.sneezing) return;
+    st.sneezing = true;
+    say('achoo', { dry: !!dry });
+    W.at(PLAY.ACHOO - 0.75, () => { st.wideTo = 1; });
+    W.at(PLAY.ACHOO, () => { g.sneeze(dry); W.shake(1); say('sneeze', { left: g.left }); });
+    W.at(PLAY.ACHOO + PLAY.EBB[0], () => { ebb = { t: W.t, from: st.sea, to: Math.min(st.sea, seaNow()) }; say('tide', { from: st.told, left: g.left }); st.told = g.left; });
+    W.at(PLAY.ACHOO + PLAY.SHOW, () => { st.wideTo = 0; });
+    W.at(PLAY.ACHOO + PLAY.SHOW + 0.7, () => { st.sneezing = false; say('calm'); if (L0() && g.layer() === W.L.feast[0]) say('feast'); });
+  };
+  const L0 = () => !!W.L.feast;
+  Object.defineProperty(W, 'sneezing', { get: () => st.sneezing });
+  W.at = (s, f) => { plan.push([W.t + s, f]); };
+
+  // ---------- подсказка: пара, которую видно лучше всех ----------
+  function bestPair() {
+    let best = null, top = 0;
+    const edge = (b) => { const c = W.screen(b.vp); return c[0] < W.px * 0.16 || c[0] > W.px * 0.84 || c[1] > W.py * 0.80 || c[1] < W.py * 0.28 ? 0.15 : 1; };
+    for (const [a, b] of g.pairs()) {
+      const s = Math.min(g.vis.get(a), 30) * Math.min(g.vis.get(b), 30) * (a.rear || b.rear ? 0.4 : 1) * edge(a) * edge(b);
+      if (s > top) { top = s; best = [a, b]; }
+    }
+    return best;
+  }
+  W.hint = () => { if (W.blocked || hand) return null; st.tip = bestPair(); if (st.tip) { st.idle = PLAY.HINT; W.stats.hints++; say('hint'); } return st.tip; };
+  function teach(dt) {
+    W.tip = null;
+    W.look = null;
+    if (W.blocked || st.sneezing) { st.idle = 0; return; }
+    st.idle += dt;
+    const early = W.n === 1 && g.done < 2;
+    if (hand) {
+      st.tip = null;
+      if (st.idle > (early ? 1.2 : 5)) for (const m of g.mates(hand.b).slice(0, 2)) W.glow[m.i] = Math.max(W.glow[m.i], 0.5 + 0.4 * Math.sin(W.t * 6));
+      return;
+    }
+    if (st.idle < (early ? 0.7 : PLAY.LOOK)) { st.tip = null; return; }
+    if (!st.tip || st.tip.some((b) => b.st > 1 || !g.vis.get(b))) st.tip = bestPair();
+    if (!st.tip) {      // на виду нет ни одной пары — слон чихает и встряхивает гору
+      if (g.calm > 30 && !g.wave.length && !pairs.length && g.left) W.sneeze(true);
+      return;
+    }
+    W.look = st.tip[0].vp;
+    if (!early && st.idle < PLAY.HINT) return;
+    for (const b of st.tip) W.glow[b.i] = Math.max(W.glow[b.i], 0.45 + 0.45 * Math.sin(W.t * 5));
+    if (early) { const a = W.screen(st.tip[0].vp), b = W.screen(st.tip[1].vp); W.tip = [a, [b[0], b[1] + PLAY.LIFT * 0.8]]; }
+  }
+
+  // ---------- проверки и чит: собрать пару без пальца ----------
+  W.auto = () => {
+    if (W.blocked || st.sneezing) return false;
+    const P = g.pairs();
+    if (!P.length) { if (g.calm > 30 && !pairs.length && g.left) W.sneeze(true); return false; }
+    const [a, b] = P[Math.floor(R() * P.length)];
+    if (hand) { const o = hand; hand = null; toss(o, W.px / 2, W.py * 0.66, 0, 0); }
+    grab(a, 'auto', ...W.screen(a.vp));
+    if (b.st < 2) { match(hand, b); return true; }
+    return false;
+  };
+  W.cheat = (n) => { st.cheat = n; };
 
   // ---------- такт ----------
   W.tick = (dt) => {
-    W.t += dt; if (W.mode === 'play' && !W.over && W.t > W.busy) W.stats.t += dt; for (let k = 0; k < plan.length; k++) if (plan[k][0] <= W.t) { const f = plan[k][1]; plan.splice(k--, 1); f(); }
-    if (W.film) W.film.step(dt, aim); else aim(Math.min(dt, 0.033)); stepAct(); stepComps(dt); stepHold(dt); stepPieces(dt); stepJobs(dt); heroes = heroes.filter((f) => !f(W.t)); for (const w of W.wholes) if (w.fade) { w.flash = Math.max(0, w.flash - dt * 1.6); w.glow = Math.max(0, (w.glow || 0) - dt * 2); if (!w.flash && !w.glow) w.fade = 0; }
-    for (let k = 0; k < W.L.K; k++) { W.kGlow[k] += ((W.kUp[k] ? 0.75 : 0) - W.kGlow[k]) * (1 - Math.exp(-dt * 7)); W.kDust[k] += ((W.kUp[k] ? 0 : 1) - W.kDust[k]) * (1 - Math.exp(-dt * 9)); } W.dust += (W.dustT - W.dust) * (1 - Math.exp(-dt * 2.6)); if (W.coreT) { W.coreMix = clamp((W.t - W.coreT[0]) / W.coreT[1], 0, 1); if (W.coreMix >= 1) W.coreT = null; W.coreMix = smooth(W.coreMix); }
-    if (W.hintOn) { const j = W.hintOn.i; W.glow[j] = 0.55 + 0.45 * Math.sin((W.t - W.hintOn.t) * 6); if (W.t - W.hintOn.t > 5) { W.glow[j] = 0; W.hintOn = null; } } if (W.wigs) { const a = W.wigs; for (const [j, t] of a) { const u = W.t - t, i = W.M + j, o = i * 7; if (W.pm[j] !== 1 || mo[i]) continue; const s = u < 0.45 ? Math.sin(u * 42) * 0.10 * (1 - u / 0.45) : 0; pose(i, [rest[o], rest[o + 1] + Math.abs(s) * 0.06, rest[o + 2]], qMul(qAxis(0, 1, 0, s), [rest[o + 3], rest[o + 4], rest[o + 5], rest[o + 6]])); if (u > 0.45) a.dead = 1; } if (a.dead) W.wigs = null; }
+    W.t += dt;
+    for (let k = 0; k < plan.length; k++) if (W.t >= plan[k][0]) { const f = plan.splice(k--, 1)[0][1]; f(); }
+    if (!g) return;
+    const fade = Math.exp(-dt * 7);
+    for (let i = 0; i < W.N; i++) { W.glow[i] *= fade; if (W.flash[i] > 0) W.flash[i] = Math.max(0, W.flash[i] - dt * 2); }
+    if (W.film) { W.film.step(dt); return; }
+    if (!ebb) sea(W.over || (view === 'work' && !from && !st.wide) ? 0 : view === 'title' ? seaNow() : st.sea);
+    moat(view === 'title' ? 1 : smooth((st.wide - 0.06) / 0.34));
+    recede();
+    if (view === 'title') { aim(dt); return; }
+    if (!W.over) W.stats.t += dt;
+    physics(dt);
+    st.wide = clamp(st.wide + Math.sign(st.wideTo - st.wide) * dt / (st.wideTo ? 0.75 : 0.7), 0, 1);
+    if (g.calm < 40 && g.seen !== st.k) { st.k = g.seen; lod(); }
+    if (g.calm < 40) g.see();
+    for (const e of g.ev) if (e.e === 'open') { W.skin[e.b.i] = e.b.k; W.near[e.b.i] = 1; }
+    g.ev.length = 0;
+    if (W.t - st.last > PLAY.STREAK) st.run = 0;
+    st.glove = Math.max(0, st.glove - dt);
+    aim(dt);
+    stepHand(dt);
+    stepTosses();
+    stepPairs(dt);
+    if (st.cheat > 0 && W.t - (st.cheatT || 0) > 0.16 && g.left && !hand && g.G.live.size < 40) { st.cheatT = W.t; if (W.auto()) st.cheat--; }
+    teach(dt);
+    if (g.due && !st.sneezing && !W.over) W.sneeze(false);
+    if (!g.left && !pairs.length && !W.over) { W.over = 'win'; say('win'); }
   };
-  W.jobs = () => jobs.length; W.acts = () => act.length; W.rest = () => rest; W.left = () => left;
+  // пары, которые ещё не сошлись на экране, счётчик считает несобранными
+  W.left = () => (g ? g.left + pairs.filter((c) => !c.item).length : 0);
+  W.quiet = () => !!g && !pairs.length && !hand && !tosses.length && !g.wave.length && !st.sneezing && !W.film && !W.over;
+  W.acts = () => act.size;
+
+  // ---------- сохранение посреди уровня: где лежит каждая половинка и что уже на полках ----------
+  W.pack = () => ({
+    n: W.n, heap: W.L.heap, t: +W.stats.t.toFixed(1), waves: g.waves, sneezes: g.sneezes,
+    // вещи, которые ещё летят на полку, записаны уже стоящими
+    shelf: [...W.items.filter((it) => it.n !== undefined).map((it) => [it.h, it.skin, it.n]), ...pairs.filter((c) => !c.item || c.item.n === undefined).map((c, i, L) => [c.h, c.k, c.n !== undefined ? c.n : used[c.h] + L.slice(0, i).filter((o) => o.h === c.h && o.n === undefined).length])],
+    B: B.filter((b) => b.body).map((b) => { const [p, q] = g.G.pose(b); return [b.i, b.k, b.known, b.rear ? 1 : 0, ...[...p, ...q].map((v) => +v.toFixed(4))]; }),
+  });
   return W;
 };

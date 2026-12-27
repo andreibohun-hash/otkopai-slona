@@ -1,53 +1,225 @@
 'use strict';
-/* Экраны и подсказки поверх картинки, DOM. Правил нет: показывает мир W и зовёт переданные действия act */
+/* Экраны и подсказки поверх картинки, DOM. Правил нет: показывает мир W и зовёт действия act из main.js. */
 window.makeUI = function (act, SAVE) {
-  const $ = (s, r = document) => r.querySelector(s), ui = $('#ui'), num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, '\u2009'), pl = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c);
+  const svg = (box, body, cls = '') => `<svg${cls && ` class="${cls}"`} viewBox="0 0 ${box} ${box}">${body}</svg>`, path = (d, more = '') => `<path d="${d}"${more}/>`;
   const I = {
-    shard: '<svg viewBox="0 0 24 24"><path d="M3 9.500 9 3l5.500 2.200L21 4l-2.200 8.600L21 17l-7.500 1.600L10 21l-2-5.600-5-1.900 1.800-1.700z"/></svg>',
-    cup: '<svg viewBox="0 0 24 24"><path d="M3 5h14v2h1.600A3.400 3.400 0 0 1 22 10.400 4.600 4.600 0 0 1 17.400 15h-1.200A7 7 0 0 1 13 17.400V18h5v2H3v-2h4v-.6A7 7 0 0 1 3 11zm14 4v2.600c0 .5 0 1-.2 1.400h.6A2.600 2.600 0 0 0 20 10.400 1.400 1.400 0 0 0 18.600 9z"/></svg>',
-    ele: '<svg class="i" viewBox="0 0 64 64"><path d="M32 9c8 0 13 3.500 15 8 5-2.500 11-1 13 5 2.600 8-1.500 18-9 20-3 .8-5.500-.2-7.200-2-1.600 1.500-3.600 2.600-5.300 3.200L38 50c-.4 5-3.400 9-8.200 9-4.300 0-7.300-3-7.300-7h5c0 1.500 1 2.400 2.300 2.400 2 0 2.900-1.700 3-4.400l-.3-6.200c-4.500 0-9.200-1.300-12.300-4.200-1.700 1.900-4.200 3-7.200 2.200C5.500 40 1.400 30 4 22c2-6 8-7.500 13-5 2-4.500 7-8 15-8zM24.500 25a2.600 2.600 0 1 0 0 5.200 2.600 2.600 0 0 0 0-5.200zm15 0a2.600 2.600 0 1 0 0 5.200 2.600 2.600 0 0 0 0-5.200z"/></svg>',
-    hand: '<svg viewBox="0 0 48 48"><path d="M19 4a4 4 0 0 1 4 4v13l1.500.2V18a3.700 3.700 0 0 1 7.400 0v4.300l1.400.2V21a3.500 3.500 0 0 1 7 0v11.500C40.300 40 35 45 28 45h-3.500c-4.600 0-7.700-1.800-10-5.400L7.700 28.900c-1.300-2-.8-4.300 1-5.500 1.900-1.200 4-.8 5.500.9l.8 1V8a4 4 0 0 1 4-4z"/></svg>',
-    more: '<svg viewBox="0 0 24 24"><rect x="5" y="5" width="5" height="14" rx="1.600"/><rect x="14" y="5" width="5" height="14" rx="1.600"/></svg>', son: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zm13.500-2.500-1.300 1.500a5 5 0 0 1 0 8l1.300 1.500a7 7 0 0 0 0-11z"/></svg>', soff: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zm12.300.3L14 10.600l2.200 2.200-2.200 2.200 1.300 1.300 2.200-2.200 2.200 2.200 1.300-1.300-2.200-2.200 2.200-2.200-1.300-1.300-2.200 2.200z"/></svg>',
-    re: '<svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 7.700 10h-2.600A5.500 5.500 0 1 1 12 6.500c1.500 0 2.800.6 3.800 1.600L13 11h8V3l-2.700 2.700A8 8 0 0 0 12 4z"/></svg>', key: '<svg viewBox="0 0 24 24"><path d="M7.500 6a5.500 5.500 0 1 0 5.200 7.300H16V16h3v-2.700h2.500V10h-8.800A5.500 5.500 0 0 0 7.500 6zm0 3.500a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>', time: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1.200 5v4.500l3.300 2-1.100 1.900-4.600-2.700V7z"/></svg>',
-    film: '<svg viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm6 4.500v7l6-3.500z" fill-rule="evenodd"/></svg>',
-    grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>', lock: '<svg viewBox="0 0 24 24"><path d="M7 10V8a5 5 0 0 1 10 0v2h1.500a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19.500v-8A1.500 1.500 0 0 1 5.500 10zm2.500 0h5V8a2.500 2.500 0 0 0-5 0z"/></svg>', star: '<svg viewBox="0 0 24 24"><path d="m12 2.500 2.900 6.100 6.700.8-4.900 4.600 1.300 6.600-6-3.300-6 3.300 1.300-6.600L2.400 9.400l6.700-.8z"/></svg>', ok: '<svg viewBox="0 0 24 24"><path d="m9.500 18.500-6-6 2.300-2.300 3.700 3.700 8.700-8.700 2.300 2.300z"/></svg>', plus: '<svg viewBox="0 0 24 24"><path d="M10.300 4h3.400v6.300H20v3.400h-6.300V20h-3.400v-6.300H4v-3.400h6.300z"/></svg>',
+    slon: svg(64, path('M32 9c8 0 13 3.5 15 8 5-2.5 11-1 13 5 2.6 8-1.5 18-9 20-3 .8-5.5-.2-7.2-2-1.6 1.500-3.600 2.600-5.300 3.200L38 50c-.4 5-3.400 9-8.200 9-4.300 0-7.300-3-7.300-7h5c0 1.500 1 2.400 2.300 2.400 2 0 2.900-1.700 3-4.400l-.3-6.200c-4.500 0-9.200-1.300-12.300-4.200-1.700 1.900-4.200 3-7.200 2.200C5.500 40 1.400 30 4 22c2-6 8-7.500 13-5 2-4.500 7-8 15-8zM24.500 25a2.600 2.600 0 1 0 0 5.200 2.600 2.600 0 0 0 0-5.200zm15 0a2.600 2.600 0 1 0 0 5.200 2.600 2.600 0 0 0 0-5.200z')),
+    hand: svg(48, path('M19 4a4 4 0 0 1 4 4v13l1.500.2V18a3.700 3.700 0 0 1 7.400 0v4.300l1.400.2V21a3.500 3.500 0 0 1 7 0v11.500C40.300 40 35 45 28 45h-3.500c-4.600 0-7.700-1.800-10-5.400L7.700 28.900c-1.300-2-.8-4.300 1-5.500 1.900-1.200 4-.8 5.500.9l.8 1V8a4 4 0 0 1 4-4z')),
+    pause: svg(24, '<rect x="5" y="5" width="5" height="14" rx="1.600"/><rect x="14" y="5" width="5" height="14" rx="1.600"/>'),
+    on: svg(24, path('M3 9v6h4l6 5V4L7 9zm13.500-2.500-1.300 1.500a5 5 0 0 1 0 8l1.300 1.500a7 7 0 0 0 0-11z')),
+    off: svg(24, path('M3 9v6h4l6 5V4L7 9zm12.300.3L14 10.600l2.200 2.200-2.200 2.200 1.300 1.300 2.200-2.200 2.200 2.200 1.300-1.300-2.200-2.200 2.200-2.200-1.300-1.300-2.200 2.200z')),
+    again: svg(24, path('M12 4a8 8 0 1 0 7.700 10h-2.600A5.500 5.500 0 1 1 12 6.500c1.500 0 2.800.6 3.800 1.600L13 11h8V3l-2.700 2.700A8 8 0 0 0 12 4z')),
+    film: svg(24, path('M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm6 4.500v7l6-3.500z', ' fill-rule="evenodd"')),
+    grid: svg(24, '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>'),
+    lock: svg(24, path('M7 10V8a5 5 0 0 1 10 0v2h1.500a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19.500v-8A1.500 1.500 0 0 1 5.500 10zm2.500 0h5V8a2.500 2.500 0 0 0-5 0z')),
+    ok: svg(24, path('m9.500 18.500-6-6 2.300-2.300 3.700 3.700 8.700-8.700 2.300 2.300z')),
+    skip: svg(24, path('M5 5v14l8-7zM13 5v14l8-7z')),
   };
-  ui.innerHTML = `<div id="top" class="hud"><div id="lv"><b></b><span>${I.shard}<i id="nS">0</i></span></div><button id="more" aria-label="Пауза">${I.more}</button></div><div id="chips" class="hud"></div>
-  <button id="ele" class="dish hud" aria-label="Подсказка слона">${I.ele}</button><div id="lock"></div><div id="tip"><div class="h">${I.hand}</div></div><div id="say"></div><div id="pl"></div>
-  <div id="title"><h1>Откопай<span>слона</span></h1><div class="go"><div id="bar"><i></i></div></div></div>
-  <div id="film"><i></i><i></i><button id="skip" class="gh">Пропустить${'<svg viewBox="0 0 24 24"><path d="M5 5v14l8-7zM13 5v14l8-7z"/></svg>'}</button></div>
-  <div id="win" class="scr"><div class="hd"><h2>Слон свободен!</h2><div class="stars"></div></div><div class="bt"><div class="got"></div><div class="st"></div><button class="cta" id="next">Дальше</button></div></div>
-  <div id="lose" class="scr"><div class="hd"><h2>Некуда поставить</h2></div><div class="bt"><button class="cta" id="more1">${I.plus}Ещё подставка</button><button class="gh" id="retry">${I.re}Заново</button></div></div>
-  <div id="set" class="scr dim"><div class="col"><button id="sGo">Играть</button><button id="sRe">${I.re}Заново</button><button id="sSnd"></button><button id="sLv">${I.grid}Уровни</button><button id="sFilm">${I.film}Заставка</button><button class="cheat" id="sAll"></button><button class="cheat" id="sWipe">Сбросить прогресс</button><small id="ver"></small></div></div>
-  <div id="levels" class="scr dim"><div class="scroll"><div class="gr"></div></div><div class="pg"><button id="pgA" aria-label="Раньше">‹</button><b></b><button id="pgB" aria-label="Дальше">›</button></div><button class="gh" id="lvX">Назад</button></div>`;
-  const load = document.createElement('div'); load.id = 'load'; $('#frame').insertBefore(load, ui); const veil = document.createElement('div'); veil.id = 'veil'; $('#frame').append(veil); const el = {}; for (const k of ['chips', 'ele', 'lock', 'tip', 'say', 'pl', 'title', 'win', 'lose', 'set', 'levels', 'nS', 'sSnd', 'sAll', 'ver']) el[k] = $('#' + k); const lvB = $('#lv b'), bar = $('#bar i'), go = $('#title .go'), root = $('#frame');
-  const floats = Array.from({ length: 7 }, () => { const d = document.createElement('div'); d.className = 'plus'; el.pl.append(d); return d; }); let fi = 0, sayT = 0, chips = [], shown = -1, cs = 0, page = 0, size = [390, 844], L = null, thumbs = [], lockN = -2, tipOn = false;
-  for (const b of ui.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => e.stopPropagation()); const on = (id, f) => { $(id).onclick = f; };
-  on('#more', () => act.menu(true)); on('#sGo', () => act.menu(false)); on('#sRe', () => { api.menu(false); act.retry(); }); on('#sSnd', () => act.sound()); on('#sLv', () => act.levels()); on('#sFilm', () => act.movie()); on('#skip', () => act.skip()); on('#sAll', () => { act.unlock(!SAVE.unlockAll); cheat(); }); on('#sWipe', () => act.wipe()); on('#next', () => act.next()); on('#retry', () => act.retry()); on('#more1', () => act.more()); on('#ele', () => act.hint()); on('#lvX', () => el.levels.classList.remove('on')); on('#pgA', () => { page = Math.max(0, page - 1); grid(); }); on('#pgB', () => { page = Math.min(Math.ceil(CFG.LEVELS / 30) - 1, page + 1); grid(); }); $('#levels .gr').onclick = (e) => { const b = e.target.closest('button'); if (b) act.pickLevel(+b.dataset.n); };
-  const cheat = () => { el.sAll.textContent = SAVE.unlockAll ? 'Чит включён · закрыть уровни' : 'Чит: открыть все уровни'; }, snd = () => { el.sSnd.innerHTML = act.muted() ? I.soff + 'Звук выключен' : I.son + 'Звук включён'; };
-  function grid() { let h = ''; for (let n = page * 30 + 1; n <= Math.min(CFG.LEVELS, page * 30 + 30); n++) { const o = act.open(n), s = SAVE.best[n] || 0, d = hardOf(n); h += `<button data-n="${n}" class="${o ? '' : 'no'}${d ? ' h' + d : ''}${n === SAVE.level ? ' now' : ''}">${o ? n : I.lock}<span>${o ? I.star.repeat(s) : ''}</span></button>`; } $('#levels .gr').innerHTML = h; $('#levels .pg b').textContent = `${page * 30 + 1}–${Math.min(CFG.LEVELS, page * 30 + 30)}`; }
-  // «Уровень 1000» рядом с семью значками: значки ужимаются под ширину экрана, надпись — под место, которое осталось
-  const label = () => { lvB.style.fontSize = ''; if (!chips[0]) return; const K = chips.length, w = el.chips.clientWidth, [big, gap] = { 5: [40, 3], 6: [35, 2], 7: [30, 1] }[K] || [44, 5]; if (w) el.chips.style.setProperty('--s', Math.min(big, (w - gap * (K - 1)) / K).toFixed(1) + 'px'); const r = document.createRange(); r.selectNodeContents(lvB); const b = r.getBoundingClientRect(), free = chips[0].getBoundingClientRect().left - b.left - 8; if (free > 40 && b.width > free) lvB.style.fontSize = (18 * free / b.width).toFixed(1) + 'px'; };
-  const scr = (id) => { for (const k of ['win', 'lose', 'set', 'levels']) el[k].classList.toggle('on', k === id); }, hud = (v) => root.classList.toggle('play', v);
+  const root = document.getElementById('frame'), ui = document.getElementById('ui'), pairs = (n) => plural(n, 'пара', 'пары', 'пар');
+  ui.innerHTML = `
+    <div id="glove"></div>
+    <div id="cnt" class="hud"><b></b><span></span></div>
+    <div id="nose" class="hud"><i><u></u></i>${I.slon}</div>
+    <button id="pause" class="hud" aria-label="Пауза">${I.pause}</button>
+    <div id="big"><b>0</b><span></span></div>
+    <div id="tip"><div>${I.hand}</div></div>
+    <div id="say"></div>
+    <div id="pops"></div>
+    <div id="title"><h1>Откопай<span>слона</span></h1><div class="go"><div id="bar"><i></i></div></div></div>
+    <div id="film"><i></i><i></i><button id="skip" class="ghost">Пропустить${I.skip}</button></div>
+    <div id="win" class="screen"><h2>Слон свободен!</h2><div class="low"><p></p><button class="main" id="next">Дальше</button></div></div>
+    <div id="menu" class="screen dim"><div class="col">
+      <button id="mGo" class="main"></button>
+      <button id="mAgain">${I.again}Заново</button>
+      <button id="mSound"></button>
+      <button id="mLevels">${I.grid}Уровни</button>
+      <button id="mFilm">${I.film}Заставка</button>
+      <button id="cPairs" class="cheat">Чит: собрать 30 пар</button>
+      <button id="cAll" class="cheat"></button>
+      <button id="cWipe" class="cheat">Сбросить прогресс</button>
+      <small></small>
+    </div></div>
+    <div id="levels" class="screen dim"><div class="scroll"><div class="grid"></div></div><button class="ghost" id="lBack">Назад</button></div>`;
+  const el = {}, on = (id, f) => { el[id].onclick = f; };
+  for (const n of ui.querySelectorAll('[id]')) el[n.id] = n;
+  const load = document.createElement('div'), veil = document.createElement('div');
+  load.id = 'load';
+  veil.id = 'veil';
+  root.insertBefore(load, ui);
+  root.append(veil);
+
+  const cntN = el.cnt.querySelector('b'), cntT = el.cnt.querySelector('span'), bigN = el.big.querySelector('b'), bigT = el.big.querySelector('span'), noseU = el.nose.querySelector('u'), go = el.title.querySelector('.go'), grid = el.levels.querySelector('.grid');
+  const pops = Array.from({ length: 6 }, () => { const d = document.createElement('div'); d.className = 'pop'; el.pops.append(d); return d; });
+  let popI = 0, sayT = 0, shown = -1, noseK = -1, gloveK = -1, tipOn = false, run = null;
+
+  for (const b of ui.querySelectorAll('button')) b.addEventListener('pointerdown', (e) => e.stopPropagation());
+  on('pause', () => act.menu(true));
+  on('skip', () => act.skip());
+  on('next', () => act.next());
+  on('mGo', () => act.menu(false));
+  on('mAgain', () => act.retry());
+  on('mSound', () => act.sound());
+  on('mLevels', () => act.levels());
+  on('mFilm', () => act.movie());
+  on('cPairs', () => act.cheat(30));
+  on('cAll', () => { act.unlock(!SAVE.unlockAll); cheat(); });
+  on('cWipe', () => act.wipe());
+  on('lBack', () => el.levels.classList.remove('on'));
+  grid.onclick = (e) => { const b = e.target.closest('button'); if (b) act.pickLevel(+b.dataset.n); };
+
+  const cheat = () => { el.cAll.textContent = SAVE.unlockAll ? 'Чит включён: закрыть уровни' : 'Чит: открыть все уровни'; };
+  const only = (id) => { for (const k of ['win', 'menu', 'levels']) el[k].classList.toggle('on', k === id); };
+  const clock = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  const hideTitle = () => {
+    if (el.title.classList.contains('off')) return;
+    el.title.classList.add('off');
+    setTimeout(() => { if (el.title.classList.contains('off')) el.title.style.display = 'none'; }, 600);
+  };
   const api = {
-    I, snd, load(p) { bar.style.transform = `scaleX(${p})`; }, fit(w, h) { size = [w, h]; root.style.setProperty('--k', (w / 390).toFixed(3)); root.classList.toggle('short', h / w < 1.9); label(); },
-    title(n) { scr(''); hud(false); go.innerHTML = `<button class="cta big">${n > 1 ? 'Уровень ' + n : 'Играть'}</button>`; const b = go.firstChild; b.addEventListener('pointerdown', (e) => e.stopPropagation()); b.onclick = () => act.go(); el.title.style.display = ''; el.title.classList.remove('off'); load.classList.add('off'); setTimeout(() => load.remove(), 1000); },
-    // кинополосы и «Пропустить»; в конце — название, тем же заголовком, что и на титуле
-    film(v) { root.classList.toggle('film', v); if (v) { scr(''); hud(false); go.innerHTML = ''; el.title.classList.remove('stamp'); el.title.classList.add('off'); } else el.title.classList.remove('stamp'); }, name() { root.classList.remove('film'); el.title.style.display = ''; el.title.classList.remove('off'); el.title.classList.add('stamp'); },
-    play() { scr(''); if (!el.title.classList.contains('off')) { el.title.classList.add('off'); setTimeout(() => { el.title.style.display = 'none'; }, 600); } hud(true); },
-    level(lv, th) { L = lv; thumbs = th; lvB.textContent = 'Уровень ' + lv.n; lvB.className = lv.hard ? 'h' + lv.hard : ''; el.chips.innerHTML = lv.things.map((t, k) => `<div class="chip" data-k="${k}"><svg class="ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21.500"/><circle class="p" cx="24" cy="24" r="21.500" pathLength="100" stroke-dasharray="0 100"/></svg><i>${I.ok}</i></div>`).join(''); chips = [...el.chips.children]; chips.forEach((c, k) => { c.insertBefore(th[k], c.lastChild); c._n = -1; }); el.chips.className = 'hud k' + lv.K; shown = -1; cs = 0; label(); },
-    win(n, W, stars) { hud(false); $('#win .stars').innerHTML = [0, 1, 2].map((k) => `<div class="${k < stars ? 'y' : ''}" style="animation-delay:${0.25 + k * 0.18}s">${I.star}</div>`).join(''); const g = $('#win .got'); g.innerHTML = ''; thumbs.forEach((t, k) => { t.style.animationDelay = 0.3 + k * 0.08 + 's'; g.append(t); }); const s = Math.round(W.stats.t); $('#win .st').innerHTML = `<div>${I.shard}${num(W.M + W.L.P.length)}</div><div>${I.cup}${num(W.heap.items.length + W.L.K)}</div><div>${I.time}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</div>`; scr('win'); },
-    lose(more) { $('#more1').style.display = more ? '' : 'none'; scr('lose'); }, veil(f) { if (veil.busy) return; veil.busy = 1; veil.classList.add('on'); setTimeout(() => { f(); veil.busy = 0; veil.classList.remove('on'); }, 230); }, menu(v, from) { cheat(); snd(); el.ver.textContent = act.ver; $('#sGo').textContent = from === 'title' ? 'Назад' : 'Продолжить'; scr(v ? 'set' : ''); root.classList.toggle('paused', !!v); },
-    levels() { page = Math.floor((SAVE.level - 1) / 30); grid(); el.levels.classList.add('on'); }, say(t, s) { el.say.innerHTML = `<span>${t}</span>`; el.say.classList.add('on'); sayT = s || 3.5; }, hush() { sayT = 0; el.say.classList.remove('on'); },
-    tip(a, b) { if (!a) { if (tipOn) { tipOn = false; el.tip.className = ''; } return; } const t = (performance.now() % 2300) / 2300, k = t < 0.12 ? 0 : t < 0.62 ? smooth((t - 0.12) / 0.5) : 1, x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k; if (!tipOn) { tipOn = true; } el.tip.className = t > 0.92 ? '' : 'on' + (t > 0.08 && t < 0.72 ? ' dn' : ''); el.tip.style.transform = `translate(${x}px, ${y}px)`; },
-    pop(x, y, t, c) { const d = floats[fi = (fi + 1) % floats.length]; d.className = 'plus ' + (c || ''); d.textContent = t; d.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`; void d.offsetWidth; d.classList.add('go'); },
-    ev(e, W) {
-      if (e.e === 'click') { const s = W.screen([e.x, e.y, e.z]); if (e.streak > 1) api.pop(s[0], s[1] - 34, '×' + e.streak, e.streak > 5 ? 'hot' : ''); } else if (e.e === 'done') { const c = chips[e.k]; if (c) { c.classList.add('ok'); } } else if (e.e === 'blocked') api.say('Сначала сними верхний', 1.8); else if (e.e === 'full') api.say('Все подставки заняты', 1.8); else if (e.e === 'sink' && W.L.lock && e.g === W.L.lock) api.say('Колпак открыт', 2);
+    load(p) { const i = document.querySelector('#bar i'); if (i) i.style.transform = `scaleX(${p})`; },
+    ready() { load.classList.add('off'); setTimeout(() => load.remove(), 1000); },
+    fit(w, h) { root.style.setProperty('--k', (w / 390).toFixed(3)); root.classList.toggle('short', h / w < 1.9); },
+    level() { shown = noseK = -1; },
+
+    // ---------- титул ----------
+    title(W, going) {
+      only('');
+      root.classList.remove('play', 'film', 'paused');
+      el.big.className = '';
+      go.innerHTML = `<button class="main large">${going ? 'Продолжить' : 'Играть'}</button><p>${going ? 'Осталось' : 'Уровень ' + W.n + ' ·'} ${W.left()} ${pairs(W.left())}</p>`;
+      const b = go.firstChild;
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.onclick = () => act.go();
+      el.title.style.display = '';
+      void el.title.offsetWidth;
+      el.title.classList.remove('off');
     },
-    frame(dt, W) {
-      if (!L) return; let left = 0; const kg = W.heap.per; for (let k = 0; k < L.K; k++) { const n = L.things[k].n, h = W.S.m[k], c = bits(h); if (chips[k] && chips[k]._n !== c) { chips[k]._n = c; chips[k].querySelector('.p').setAttribute('stroke-dasharray', `${c / n * 100} 100`); } } for (let i = 0; i < W.M; i += 1) if (W.vis[i] && !W.air[i]) left++; left += L.P.length - W.S.n; cs = cs && Math.abs(cs - left) > 1 ? cs + (left - cs) * (1 - Math.exp(-dt * 9)) : left; const s = Math.round(cs); if (s !== shown) { shown = s; el.nS.textContent = num(s); }
-      const n = W.S.lock.findIndex((g) => g > W.S.g); if (n >= 0 && W.stands[n]) { const p = W.screen([W.stands[n].x, DESK.Y + 0.06, W.stands[n].z]); el.lock.style.transform = `translate(${p[0]}px, ${p[1]}px) translate(-50%, -50%)`; if (lockN !== n) { lockN = n; el.lock.innerHTML = I.lock; el.lock.className = 'on hud'; } } else if (lockN !== -1) { lockN = -1; el.lock.className = ''; }
-      if (sayT > 0 && (sayT -= dt) <= 0) el.say.classList.remove('on');
+
+    // ---------- заставка: полосы кино, большой счётчик, который потом улетает на своё место ----------
+    film(v, full) {
+      root.classList.toggle('film', v);
+      root.classList.toggle('full', !!full);
+      run = null;
+      if (!v) return;
+      only('');
+      root.classList.remove('play', 'paused', 'achoo');
+      hideTitle();
+      el.big.className = '';
+      el.big.style.transform = '';
+      bigN.textContent = '0';
+      bigT.textContent = '';
     },
-  }; return api;
+    big(n) {
+      el.big.classList.add('on');
+      bigN.textContent = n;
+      bigN.classList.remove('hit');
+      void bigN.offsetWidth;
+      bigN.classList.add('hit');
+    },
+    stamp(n) {
+      bigN.textContent = n;
+      bigT.textContent = pairs(n);
+      el.big.classList.add('on', 'stamp');
+    },
+    land() {
+      root.classList.remove('full');
+      const a = bigN.getBoundingClientRect(), b = cntN.getBoundingClientRect(), f = root.getBoundingClientRect();
+      cntN.textContent = bigN.textContent;
+      shown = -1;
+      const c = cntN.getBoundingClientRect(), k = c.height ? c.height / a.height : 0.3;
+      el.big.style.transform = `translate(${c.left + c.width / 2 - (a.left + a.width / 2)}px, ${b.top + b.height / 2 - (a.top + a.height / 2)}px) scale(${k.toFixed(3)})`;
+      el.big.classList.add('land');
+      el.big.style.transformOrigin = `50% ${(a.top + a.height / 2 - f.top) - (el.big.getBoundingClientRect().top - f.top)}px`;
+    },
+
+    // чих: крупно, сколько было и сколько осталось, потом число садится на своё место
+    tally(from, to, s) {
+      run = { from, to, s, t: 0, land: false };
+      el.big.className = '';
+      el.big.style.transform = '';
+      bigN.textContent = from;
+      bigT.textContent = pairs(from);
+      void el.big.offsetWidth;
+      el.big.classList.add('on', 'stamp');
+    },
+    count(dt) {
+      if (!run) return;
+      run.t += dt;
+      const n = Math.round(mix(run.from, run.to, smooth(run.t / run.s)));
+      if (+bigN.textContent !== n) { bigN.textContent = n; bigT.textContent = pairs(n); }
+      if (!run.land && run.t > run.s + 0.45) { run.land = true; api.land(); }
+      if (run.t > run.s + 1.1) { run = null; el.big.className = ''; }
+    },
+
+    // ---------- игра ----------
+    play() { only(''); hideTitle(); root.classList.remove('film', 'paused'); root.classList.add('play'); setTimeout(() => { el.big.className = ''; }, 260); },
+    hot(v) { el.nose.classList.toggle('hot', v); root.classList.toggle('achoo', v); },
+    say(t, s = 3.2, cls = '') { el.say.innerHTML = `<span>${t}</span>`; el.say.className = 'on ' + cls; sayT = s; },
+    pop(x, y, t, cls) {
+      const d = pops[popI = (popI + 1) % pops.length];
+      d.className = 'pop ' + (cls || '');
+      d.textContent = t;
+      d.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      void d.offsetWidth;
+      d.classList.add('go');
+    },
+    tip(L) {      // рука показывает ход: взять здесь, поднести сюда
+      if (!L) { if (tipOn) { tipOn = false; el.tip.className = ''; } return; }
+      const t = (performance.now() % 2300) / 2300, k = t < 0.12 ? 0 : t < 0.62 ? smooth((t - 0.12) / 0.5) : 1, [a, b] = L;
+      tipOn = true;
+      el.tip.className = t > 0.92 ? '' : 'on' + (t > 0.08 && t < 0.72 ? ' down' : '');
+      el.tip.style.transform = `translate(${mix(a[0], b[0], k)}px, ${mix(a[1], b[1], k)}px)`;
+    },
+    win(W) {
+      root.classList.remove('play');
+      el.win.querySelector('p').innerHTML = `<b>${W.g.all}</b> ${pairs(W.g.all)} за <b>${clock(W.stats.t)}</b>`;
+      only('win');
+    },
+
+    // ---------- меню ----------
+    snd() { el.mSound.innerHTML = act.muted() ? I.off + 'Звук выключен' : I.on + 'Звук включён'; },
+    menu(v, from) {
+      cheat();
+      api.snd();
+      el.menu.querySelector('small').textContent = act.ver;
+      el.mGo.textContent = from === 'title' ? 'Назад' : 'Продолжить';
+      el.mAgain.style.display = el.cPairs.style.display = from === 'title' ? 'none' : '';
+      only(v ? 'menu' : '');
+      root.classList.toggle('paused', !!v);
+    },
+    levels() {
+      grid.innerHTML = Array.from({ length: CFG.LEVELS }, (_, i) => {
+        const n = i + 1, open = act.open(n), done = SAVE.best[n];
+        return `<button data-n="${n}" class="${open ? '' : 'no'}${n === SAVE.now ? ' now' : ''}"><b>${open ? n : I.lock}</b><span>${done ? I.ok : ''}${pairsOf(n)}</span></button>`;
+      }).join('');
+      el.levels.classList.add('on');
+    },
+    veil(f) {
+      if (veil.busy) return;
+      veil.busy = true;
+      veil.classList.add('on');
+      setTimeout(async () => {
+        try { await f(); } finally { veil.busy = false; veil.classList.remove('on'); }
+      }, 230);
+    },
+
+    // ---------- каждый кадр ----------
+    frame(dt, W, playing) {
+      const left = W.left();
+      if (left !== shown) {
+        cntN.textContent = left;
+        cntT.textContent = pairs(left);
+        if (shown > left) { el.cnt.classList.remove('hit'); void el.cnt.offsetWidth; el.cnt.classList.add('hit'); }
+        shown = left;
+      }
+      const g = W.g, k = W.sneezing ? 1 : g.left <= g.stage * 0.5 ? 0 : (g.done % g.stage) / g.stage;
+      if (k !== noseK) { noseK = k; noseU.style.transform = `scaleX(${k.toFixed(3)})`; }
+      const q = playing ? Math.min(1, W.glove) : 0;
+      if (q !== gloveK) { gloveK = q; el.glove.style.opacity = q; }
+      api.tip(playing ? W.tip : null);
+      api.count(dt);
+      if (sayT > 0 && (sayT -= dt) <= 0) el.say.className = '';
+    },
+  };
+  return api;
 };

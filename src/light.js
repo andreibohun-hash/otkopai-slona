@@ -6,10 +6,10 @@
      LIGHT.glsl                                 — функции GLSL3: volLight, streetLight, envLight, lampMask, pileShade, tone                       */
 (() => {
 const LIGHT = window.LIGHT = { base: '', levels: { dusk: 1, chand: 0, lantern: 1, lamps: new Float32Array(12) }, expo: 0 };
-const U = LIGHT.uniforms = { uG: { value: null }, uLamp: { value: new Float32Array(12) }, uLMask: { value: null }, uVol: { value: null }, uShf: { value: null }, uEnv: { value: null }, uExpo: { value: 2 }, uGobo: { value: null }, uStreet: { value: null }, uStreetE: { value: 1 }, uHTex: { value: null }, uHBox: { value: null }, uHMax: { value: .6 }, uHOn: { value: 0 } };
+const U = LIGHT.uniforms = { uG: { value: null }, uLamp: { value: new Float32Array(12) }, uLMask: { value: null }, uVol: { value: null }, uShf: { value: null }, uEnv: { value: null }, uExpo: { value: 2 }, uGobo: { value: null }, uStreet: { value: null }, uStreetE: { value: 1 }, uHTex: { value: null }, uHBox: { value: null }, uHMax: { value: .6 }, uHOn: { value: 0 }, uHLod: { value: 0 } };
 LIGHT.glsl = `
 uniform vec4 uG; uniform float uLamp[12]; uniform sampler2D uLMask; uniform highp sampler3D uVol, uShf; uniform samplerCube uEnv; uniform float uExpo, uStreetE; uniform sampler2D uGobo; uniform vec3 uStreet;
-uniform sampler2D uHTex; uniform vec4 uHBox; uniform float uHMax, uHOn;
+uniform sampler2D uHTex; uniform vec4 uHBox; uniform float uHMax, uHOn, uHLod;
 const vec3 C_CHAND = vec3(1., .70, .40), C_LAMP = vec3(1., .74, .45), C_LANT = vec3(1., .60, .27);
 float lum(vec3 c) { return dot(c, vec3(.3, .55, .15)); }
 vec3 warm(float l, vec3 c) { return l * mix(c * vec3(1.04, .90, .72), c * vec3(.99, 1.03, 1.12), clamp(l * 1.3, 0., 1.)); }   // слабый отражённый свет краснее прямого
@@ -41,7 +41,7 @@ vec3 streetLight(vec3 p, vec3 n) {                     // прямой свет 
 vec3 envLight(vec3 p, vec3 r, float rough) {           // отражение комнаты с поправкой на место: шероховатость 0…1
   vec3 ir = 1. / (r + vec3(1e-5)), t = max((vec3(2.75, 3.3, 3.2) - p) * ir, (vec3(-2.75, 0., -3.2) - p) * ir); vec3 q = p + r * max(min(min(t.x, t.y), t.z), .05) - vec3(0., 1.2, 0.); vec3 c = textureLod(uEnv, q, clamp((rough - .06) / .94, 0., 1.) * 5.).rgb; return c * c * 10.;
 }
-float pileH(vec2 uv, float lod) { return textureLod(uHTex, uv, lod).r * uHMax; }
+float pileH(vec2 uv, float lod) { return textureLod(uHTex, uv, max(lod - uHLod, 0.)).r * uHMax; }
 float pileShade(vec3 p) {                              // тень кучи на полу и ковре: 1 — открыто
   if (uHOn < .5) return 1.; vec2 uv = (p.xz - uHBox.xy) * uHBox.zw, o = uHBox.zw * .016; float y = p.y + .004;
   float a = 0.; a += smoothstep(0., .035, pileH(uv + o * vec2(1., .35), 1.) - y); a += smoothstep(0., .035, pileH(uv + o * vec2(-.35, 1.), 1.) - y); a += smoothstep(0., .035, pileH(uv + o * vec2(-1., -.35), 1.) - y); a += smoothstep(0., .035, pileH(uv + o * vec2(.35, -1.), 1.) - y);

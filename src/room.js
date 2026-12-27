@@ -1,11 +1,11 @@
 'use strict';
 /* Комната лавки: стены, шкафы, пол, ковёр, мебель, вид за окном и в дыре, ореолы ламп, пылинки в свете фонаря. room.tex — общие текстуры для прилавка и ядра горы.
-     const room = makeRoom(THREE, renderer, U) — после LIGHT.load; room.group сразу в сцену, картинка появится, когда выполнится room.ready. U — униформы игры (свет руки, круг магнита), можно без них
+     const room = makeRoom(THREE, renderer, U) — после LIGHT.load; room.group сразу в сцену, картинка появится, когда выполнится room.ready. U — униформы игры (свет руки), можно без них
      room.update(dt)                          — мерцание фонаря, пылинки, досчёт света
    Геометрия и карты — assets/room.* и assets/tex (см. assets/ROOM.md), свет собирает src/light.js. */
 window.makeRoom = function (THREE, renderer, GU) {
   const LIGHT = window.LIGHT, U = LIGHT.uniforms, group = new THREE.Group(), gl = renderer.getContext(); group.name = 'room'; let info = LIGHT.info, time = 0, onLoad = null;
-  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uBare: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uRing: GU ? GU.uRing : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
+  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uBare: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
 
   // ---------- шейдеры ----------
   const VS = `
@@ -63,21 +63,21 @@ void main() {
 }`;
   // фарфоровая крошка: альфа — порог, крошка исчезает по одной, когда кучу над ней разобрали
   const CRUMB = `
-uniform sampler2D uCrumb; const vec3 RING = vec3(1., .74, .38) * .34;
+uniform sampler2D uCrumb;
 vec4 crumbs(vec3 p) { if (uHOn < .5) return vec4(0.); float m = clamp(pileH((p.xz - uHBox.xy) * uHBox.zw, 4.6) * 11., 0., 1.), k = max(1. - m, .15); vec4 t = texture(uCrumb, p.xz * 1.15); t.a = smoothstep(k - .03, k + .07, t.a) * step(.01, m); return t; }`;
   const FLOOR = `
 uniform sampler2D uA, uN;
 ` + CRUMB + `
 void main() {
   vec2 uv = vec2(vUv.x, -vUv.y); vec3 E = floorLight(), a = texture(uA, uv).rgb, r = texture(uN, uv).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = bump((r.xy * 2. - 1.) * .8, vUv, N, 1.); float sh = pileShade(vP), occ = clamp(lum(E) * uExpo * 1.9, .05, 1.) * sh * sh, rough = clamp(r.z, .2, 1.); E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a, k.rgb, k.a); rough = mix(rough, .3, k.a);
-  put(a * E + shine(n, V, rough, vec3(.045), occ) + RING * ringLight(vP));
+  put(a * E + shine(n, V, rough, vec3(.045), occ));
 }`;
   const RUG = `
 uniform sampler2D uA, uN;
 ` + CRUMB + `
 void main() {
   vec3 E = floorLight(), a = texture(uA, vec2(vUv.x, 1. - vUv.y)).rgb, r = texture(uN, vP.xz * 3.1).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = normalize(vec3(r.x * 2. - 1., .9, -(r.y * 2. - 1.))); float sh = pileShade(vP), s = pow(1. - max(V.y, 0.), 3.);
-  E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a * (.94 + .5 * s) * (.82 + .36 * r.z), k.rgb, k.a); put(a * E + shine(N, V, mix(.95, .3, k.a), vec3(mix(.012, .04, k.a)), sh * .6) + RING * ringLight(vP));
+  E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a * (.94 + .5 * s) * (.82 + .36 * r.z), k.rgb, k.a); put(a * E + shine(N, V, mix(.95, .3, k.a), vec3(mix(.012, .04, k.a)), sh * .6));
 }`;
   const PROPS = `
 uniform sampler2D uA, uN;
