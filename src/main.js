@@ -1,7 +1,7 @@
 'use strict';
 /* Запуск, такт, ввод, обучение, сейв, проверочный хук window.OTKOPAI_SLONA. Правила — core.js, движение — play.js, картинка — gfx.js, экраны — ui.js */
 (function () {
-  const VER = '0.1', KEY = 'otkopai-slona.v1', canvas = document.getElementById('c'), frame = document.getElementById('frame'), Q = new URLSearchParams(location.search), T00 = performance.now(); let W, G, A, UI, SL, ROOM, PR, D, kit, I = null, mode = 'load', last = 0, hold = false, runs = 0, idle = 0;
+  const VER = '0.2', KEY = 'otkopai-slona.v1', canvas = document.getElementById('c'), frame = document.getElementById('frame'), Q = new URLSearchParams(location.search), T00 = performance.now(); let W, G, A, UI, SL, ROOM, PR, D, kit, I = null, mode = 'load', last = 0, hold = false, runs = 0, idle = 0;
   const glog = (kind, name, info) => { if (glog.on) console.log('[game] ' + JSON.stringify({ t: +((performance.now() - T00) / 1000).toFixed(2), kind, name, info: info === undefined ? '' : info })); }; glog.on = !Q.has('quiet');
   const SAVE = Object.assign({ level: 1, unlockAll: false, best: {}, seen: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })()), save = () => { try { localStorage.setItem(KEY, JSON.stringify(SAVE)); } catch (e) { /* приватный режим: играем без сейва */ } };
   const again = async (f) => { for (let i = 1; ; i++) { try { return await f(); } catch (e) { if (i > 3 || e.gone) throw e; await new Promise((r) => setTimeout(r, 400 * i * i)); } } };
