@@ -73,7 +73,7 @@ void main() { vec3 N = normalize(vN), V = normalize(cameraPosition - vP); float 
 layout(location = 0) in vec3 position; layout(location = 3) in vec4 iA; layout(location = 4) in vec4 iB; layout(location = 5) in vec4 iC;
 uniform mat4 viewMatrix, projectionMatrix; uniform float uT; out vec2 vQ; out vec4 vC;
 void main() { float a = uT - iA.w, l = iC.x, k = clamp(a / l, 0., 1.); vec3 p = iA.xyz + iB.xyz * (1. - exp(-a * iC.z)) / max(iC.z, .001) + vec3(0., -.5 * iC.w * a * a, 0.); float s = iB.w * (iC.y > .5 ? (.5 + 1.6 * k) : (1. - k * k)) * step(0., a) * step(a, l);
-  vec4 v = viewMatrix * vec4(p, 1.); v.xy += position.xy * s; vQ = position.xy * 2.; vC = iC.y > .5 ? vec4(vec3(.55, .52, .47), .22 * (1. - k) * min(1., k * 8.)) : vec4(mix(vec3(1., .93, .72), vec3(1., .58, .2), k), (1. - k)); vC.a *= step(a, l); gl_Position = projectionMatrix * v; if (s <= 0.) gl_Position = vec4(2., 2., 2., 1.); }`;
+  vec4 v = viewMatrix * vec4(p, 1.); v.xy += position.xy * s; vQ = position.xy * 2.; vC = iC.y > .5 ? vec4(vec3(.55, .52, .47), .22 * iC.y * (1. - k) * min(1., k * 8.)) : vec4(mix(vec3(1., .93, .72), vec3(1., .58, .2), k), (1. - k)); vC.a *= step(a, l); gl_Position = projectionMatrix * v; if (s <= 0.) gl_Position = vec4(2., 2., 2., 1.); }`;
   const FS_SPARK = `in vec2 vQ; in vec4 vC; out vec4 o; void main() { float d = length(vQ), a = vC.a * (exp(-d * d * 5.) - .0067) ; if (a < .003) discard; o = vec4(vC.rgb * a, vC.r > .9 ? 0. : a); }`;
   // тёмное ядро горы под осколками: оседает вместе с ней (hA → hB), в щелях видна мелкая крошка
   const VS_CORE = `

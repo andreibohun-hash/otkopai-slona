@@ -5,7 +5,7 @@
    Геометрия и карты — assets/room.* и assets/tex (см. assets/ROOM.md), свет собирает src/light.js. */
 window.makeRoom = function (THREE, renderer, GU) {
   const LIGHT = window.LIGHT, U = LIGHT.uniforms, group = new THREE.Group(), gl = renderer.getContext(); group.name = 'room'; let info = LIGHT.info, time = 0, onLoad = null;
-  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uRing: GU ? GU.uRing : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
+  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uBare: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uRing: GU ? GU.uRing : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
 
   // ---------- шейдеры ----------
   const VS = `
@@ -35,8 +35,11 @@ void main() {
 in vec3 vP, vN, vD; in vec2 vUv; out vec4 o; uniform vec3 cameraPosition;
 ` + window.SHADERS.HANDS + `
 #ifdef LM
-in vec2 vL; in float vK; uniform sampler2D uLA, uLB;
-vec3 lightAt() { vec3 a = texture(uLA, vL).rgb, b = texture(uLB, vL).rgb; a *= a; b *= b; return a * SC.x * uG.x + warm(b.r * SC.y * uG.y, C_CHAND) + warm(b.g * SC.z * vK, C_LAMP) + C_LANT * (b.b * SC.w * uG.w); }
+in vec2 vL; in float vK; uniform sampler2D uLA, uLB; uniform float uBare;
+vec3 lmAt(vec2 l) { vec3 a = texture(uLA, l).rgb, b = texture(uLB, l).rgb; a *= a; b *= b; return a * SC.x * uG.x + warm(b.r * SC.y * uG.y, C_CHAND) + warm(b.g * SC.z * vK, C_LAMP) + C_LANT * (b.b * SC.w * uG.w); }
+vec3 lightAt() { return lmAt(vL); }
+// под слоном запечена его сидячая тень: пока он не сел, закрываем её светом слева и справа (развёртка пола линейна: 0.062988 на метр)
+vec3 floorLight() { vec3 e = lmAt(vL); float x = vP.x / .85, k = uBare * step(abs(x), 1.) * smoothstep(-1.02, -1.24, vP.z); if (k < .002) return e; return mix(e, mix(lmAt(vL + vec2(0., (vP.x + .85) * .062988)), lmAt(vL + vec2(0., (vP.x - .85) * .062988)), x * .5 + .5), k); }
 #else
 in vec3 vE;
 vec3 lightAt() { return vE; }
@@ -66,14 +69,14 @@ vec4 crumbs(vec3 p) { if (uHOn < .5) return vec4(0.); float m = clamp(pileH((p.x
 uniform sampler2D uA, uN;
 ` + CRUMB + `
 void main() {
-  vec2 uv = vec2(vUv.x, -vUv.y); vec3 E = lightAt(), a = texture(uA, uv).rgb, r = texture(uN, uv).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = bump((r.xy * 2. - 1.) * .8, vUv, N, 1.); float sh = pileShade(vP), occ = clamp(lum(E) * uExpo * 1.9, .05, 1.) * sh * sh, rough = clamp(r.z, .2, 1.); E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a, k.rgb, k.a); rough = mix(rough, .3, k.a);
+  vec2 uv = vec2(vUv.x, -vUv.y); vec3 E = floorLight(), a = texture(uA, uv).rgb, r = texture(uN, uv).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = bump((r.xy * 2. - 1.) * .8, vUv, N, 1.); float sh = pileShade(vP), occ = clamp(lum(E) * uExpo * 1.9, .05, 1.) * sh * sh, rough = clamp(r.z, .2, 1.); E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a, k.rgb, k.a); rough = mix(rough, .3, k.a);
   put(a * E + shine(n, V, rough, vec3(.045), occ) + RING * ringLight(vP));
 }`;
   const RUG = `
 uniform sampler2D uA, uN;
 ` + CRUMB + `
 void main() {
-  vec3 E = lightAt(), a = texture(uA, vec2(vUv.x, 1. - vUv.y)).rgb, r = texture(uN, vP.xz * 3.1).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = normalize(vec3(r.x * 2. - 1., .9, -(r.y * 2. - 1.))); float sh = pileShade(vP), s = pow(1. - max(V.y, 0.), 3.);
+  vec3 E = floorLight(), a = texture(uA, vec2(vUv.x, 1. - vUv.y)).rgb, r = texture(uN, vP.xz * 3.1).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = normalize(vec3(r.x * 2. - 1., .9, -(r.y * 2. - 1.))); float sh = pileShade(vP), s = pow(1. - max(V.y, 0.), 3.);
   E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a * (.94 + .5 * s) * (.82 + .36 * r.z), k.rgb, k.a); put(a * E + shine(N, V, mix(.95, .3, k.a), vec3(mix(.012, .04, k.a)), sh * .6) + RING * ringLight(vP));
 }`;
   const PROPS = `
@@ -126,7 +129,7 @@ void main() { vec3 p = aC.xyz; float a = aC.w * 6.283; p += vec3(sin(uT * .11 + 
     for (const m of [halo, dust]) { m.frustumCulled = false; m.matrixAutoUpdate = false; group.add(m); } halo.name = 'halo'; dust.name = 'dust'; room.materials = M; room.tex = { rt_a: ra, rt_n: rn, crumb: own.uCrumb.value }; if (onLoad) onLoad();
   }
   const room = {
-    group, light: LIGHT, ready: null, materials: null, tex: null,
+    group, light: LIGHT, ready: null, materials: null, tex: null, bare(v) { own.uBare.value = v; },
     update(dt) { time += dt; own.uT.value = time; const k = own.uFlick.value = 1 + .055 * Math.sin(time * 11.3) * Math.sin(time * 6.1 + 1) + .035 * Math.sin(time * 23.7 + 2) * Math.sin(time * 3.3); own.uPx.value = renderer.domElement.height * .62; if (U.uG.value) U.uG.value.w = LIGHT.levels.lantern * k; LIGHT.flush(); },
   };
   room.ready = build(); return room;
