@@ -2,7 +2,8 @@
 /* Запуск, такт, ввод, сохранение, проверочный хук window.OTKOPAI_SLONA.
    Правила — core.js и heap.js, мир уровня — play.js, заставка — film.js, картинка — gfx.js, экраны — ui.js. */
 (function () {
-  const VER = '0.4', KEY = 'otkopai-slona.v2', NOW = KEY + '.now', T0 = performance.now(), Q = new URLSearchParams(location.search);
+  // версия — в ключе сохранения: игра в разработке, каждая новая версия начинается с чистого листа
+  const VER = '0.4', KEY = 'otkopai-slona.' + VER, NOW = KEY + '.now', T0 = performance.now(), Q = new URLSearchParams(location.search);
   const canvas = document.getElementById('c'), frame = document.getElementById('frame');
   let RAPIER, W, G, A, UI, SL, ROOM, PR, WALL, F = null, after = null, mode = 'load', last = 0, hold = false, rung = 0;
 
