@@ -13,7 +13,7 @@ const PLAY = {
 };
 const PADS = {      // места подставок на прилавке: [x, z], радиус, размер вещей
   2: [[[-0.168, -0.13], [0.168, -0.13]], 0.130, 1.36], 3: [[[-0.168, -0.275], [0.168, -0.275], [0, -0.015]], 0.110, 1.16], 4: [[[-0.166, -0.285], [0.166, -0.285], [-0.152, -0.012], [0.152, -0.012]], 0.106, 1.10],
-  5: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.134, -0.015], [0.134, -0.015]], 0.093, 0.96], 6: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.208, -0.015], [0, -0.015], [0.208, -0.015]], 0.088, 0.90], 7: [[[-0.330, -0.30], [-0.110, -0.30], [0.110, -0.30], [0.330, -0.30], [-0.208, -0.02], [0, -0.02], [0.208, -0.02]], 0.082, 0.82], 8: [[[-0.330, -0.30], [-0.110, -0.30], [0.110, -0.30], [0.330, -0.30], [-0.27, -0.02], [-0.09, -0.02], [0.09, -0.02], [0.27, -0.02]], 0.076, 0.75],
+  5: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.134, -0.015], [0.134, -0.015]], 0.093, 0.96], 6: [[[-0.240, -0.295], [0, -0.295], [0.240, -0.295], [-0.208, -0.015], [0, -0.015], [0.208, -0.015]], 0.088, 0.90], 7: [[[-0.318, -0.30], [-0.106, -0.30], [0.106, -0.30], [0.318, -0.30], [-0.208, -0.02], [0, -0.02], [0.208, -0.02]], 0.082, 0.82], 8: [[[-0.318, -0.30], [-0.106, -0.30], [0.106, -0.30], [0.318, -0.30], [-0.258, -0.02], [-0.086, -0.02], [0.086, -0.02], [0.258, -0.02]], 0.076, 0.75],
 };
 // Места на стеклянных полках: по формам; лишние вещи улетают за край кадра, в шкафы лавки
 function rackSlots(kit) {
@@ -35,7 +35,11 @@ window.makePlay = function (kit, D) {
   // ---------- камера ----------
   W.view = (n, sp) => { view = n; speed = sp || 6; }; W.jumpView = (n) => { view = n; aim(1, true); };
   function aimOf() {      // узкий экран — шире угол, чтобы по бокам помещалось то же самое; чем ниже гора, тем выше глаз: иначе прилавок закрывает её подножие
-    const v = PLAY.VIEW[view], tan = Math.tan(v.fov * RAD / 2) * Math.pow(0.462 / W.cam.asp, 0.62), low = view === 'work' || view === 'lose' ? 1 - (left === undefined ? 1 : left) : 0; return { y: v.y + 0.12 * low, z: v.z - 0.04 * low, pitch: (v.pitch - 3.2 * low) * RAD, fov: 2 * Math.atan(tan) / RAD };
+    const v = PLAY.VIEW[view], tan = Math.tan(v.fov * RAD / 2) * Math.pow(0.462 / W.cam.asp, 0.62), low = view === 'work' || view === 'lose' ? 1 - (left === undefined ? 1 : left) : 0; const g = { y: v.y + 0.12 * low, z: v.z - 0.04 * low, pitch: (v.pitch - 3.2 * low) * RAD, fov: 2 * Math.atan(tan) / RAD }; return view === 'work' || view === 'lose' ? fitDesk(g, tan) : g;
+  }
+  function fitDesk(g, T) {      // низкий экран (панели браузера): передние подставки и глаза слона остаются в кадре — сначала наклоном, а если мало, то углом
+    let zf = -0.1; for (const a of W.stands) zf = Math.max(zf, a.tz + a.tr * 1.05); const k = W.px / 390, b = Math.atan2(g.y - DESK.Y, g.z - zf), t = Math.atan2(g.y - 1.03, g.z + 1.93), mb = 1 - 40 * k / W.py, mt = 1 - 196 * k / W.py; if (Math.tan(b + g.pitch) <= T * mb) return g;
+    let p = b - Math.atan(T * mb); if (Math.tan(p - t) > T * mt) { let lo = t, hi = b; for (let n = 0; n < 26; n++) { p = (lo + hi) / 2; if (Math.tan(b - p) / mb > Math.tan(p - t) / mt) lo = p; else hi = p; } T = Math.tan(b - p) / mb; } g.pitch = -p; g.fov = 2 * Math.atan(T) / RAD; return g;
   }
   function aim(dt, now) { const g = aimOf(), C = W.cam; for (const k in cv) { if (now) { C[k] = g[k]; cv[k] = 0; continue; } const w = speed, a = w * w * (g[k] - C[k]) - 2 * w * cv[k]; cv[k] += a * dt; C[k] += cv[k] * dt; } shake = Math.max(0, shake - dt * 1.6); C.x = Math.sin(W.t * 0.31) * 0.006 + (shake ? Math.sin(W.t * 47) * 0.012 * shake * shake : 0); C.yaw = -C.x * 0.35; if (shake) C.y += Math.sin(W.t * 39 + 1) * 0.004 * shake * shake; }
   W.shake = (a) => { shake = Math.max(shake, a); };
