@@ -2,9 +2,9 @@
 /* Запуск, такт, ввод, сохранение, проверочный хук window.OTKOPAI_SLONA.
    Правила — core.js и heap.js, мир уровня — play.js, заставка — film.js, картинка — gfx.js, экраны — ui.js. */
 (function () {
-  const VER = '0.3', KEY = 'otkopai-slona.v2', NOW = KEY + '.now', T0 = performance.now(), Q = new URLSearchParams(location.search);
+  const VER = '0.4', KEY = 'otkopai-slona.v2', NOW = KEY + '.now', T0 = performance.now(), Q = new URLSearchParams(location.search);
   const canvas = document.getElementById('c'), frame = document.getElementById('frame');
-  let RAPIER, W, G, A, UI, SL, ROOM, PR, F = null, after = null, mode = 'load', last = 0, hold = false, rung = 0;
+  let RAPIER, W, G, A, UI, SL, ROOM, PR, WALL, F = null, after = null, mode = 'load', last = 0, hold = false, rung = 0;
 
   const glog = (kind, name, info) => {
     if (glog.on) console.log('[game] ' + JSON.stringify({ t: +((performance.now() - T0) / 1000).toFixed(2), kind, name, info: info === undefined ? '' : info }));
@@ -75,7 +75,8 @@
     ROOM = window.makeRoom(THREE, renderer, G.U);
     await part(ROOM.ready);
     G.scene.add(ROOM.group);
-    PR = window.makeProps(THREE, G, ROOM.tex);
+    PR = window.makeProps(THREE, G, ROOM);
+    WALL = window.makeWall(THREE, G, ROOM);
     SL = window.makeSlon(THREE, G, A);
     await part(SL.load(body));
     SL.place([0, -2.2]);
@@ -86,7 +87,7 @@
     lights(9, true);
     await toTitle(SAVE.now, read(NOW));
     for (let k = 0; k < 3; k++) { tick(1 / 60); await new Promise((r) => requestAnimationFrame(r)); }
-    G.warm([ROOM.group, SL.group, SL.blot, ...PR.film]);
+    G.warm([ROOM.group, SL.group, SL.blot, ...PR.film, ...WALL.film]);
     UI.load(1);
     UI.ready();
     last = performance.now();
@@ -177,16 +178,17 @@
   }
 
   // ---------- свет: лавка светлеет по мере того, как гора тает ----------
-  const glow = { c: 0, l: 0, w: 0 };
+  const glow = { c: 0, l: 0, w: 0, d: 0.8 };
   function lights(dt, now) {
     const p = W && W.g ? W.g.done / W.g.all : 0, f = F && F.light, e = now ? 1 : 1 - Math.exp(-dt * (f ? 30 : 1.7));
     glow.c += ((f ? f.c : 0.94 + 0.06 * p) - glow.c) * e;
     glow.l += ((f ? f.l : 0.9) - glow.l) * e;
     glow.w += ((f ? f.w : 0.55 + 0.45 * p) - glow.w) * e;
-    const key = [glow.c, glow.l, glow.w].map((v) => v.toFixed(2)).join();
+    glow.d += ((f ? f.d : 0.8) - glow.d) * e;
+    const key = [glow.c, glow.l, glow.w, glow.d].map((v) => v.toFixed(2)).join();
     if (key === lights.key) return;
     lights.key = key;
-    window.LIGHT.set({ dusk: 0.8, chand: +glow.c.toFixed(3), lantern: +glow.l.toFixed(3), lamps: +glow.w.toFixed(3) });
+    window.LIGHT.set({ dusk: +glow.d.toFixed(3), chand: +glow.c.toFixed(3), lantern: +glow.l.toFixed(3), lamps: +glow.w.toFixed(3) });
     if (now) window.LIGHT.flush(true);
   }
 
@@ -209,6 +211,7 @@
     feast() { UI.say('Сервиз одного узора — смотри на форму', 3); },
     achoo() { SL.play('sneeze', true); UI.hot(true); glog('fx.start', 'sneeze'); },
     sneeze() {
+      gust = 0;
       UI.say('Апчхи!', 1.1, 'loud');
       buzz([40, 30, 80]);
       for (let k = 0; k < 30; k++) G.dust((r() - 0.5) * 1.1, 1.2 + r() * 0.5, -1.7 + r() * 0.3, 1, 0.12, 0.2);
@@ -247,15 +250,38 @@
     }
   }
   const shocks = {
+    knock(e) {
+      buzz(e.a ? [30, 20, 30] : 24);
+      for (let k = 0; k < 26 + 20 * e.a; k++) { const a = r() * 6.28, q = 0.15 + r() * (0.5 + 0.4 * e.a); G.spark(0.04 + Math.cos(a) * q, 1.32 + Math.sin(a) * q, 3.34, Math.cos(a) * 0.5, Math.sin(a) * 0.3 - 0.2, -0.3 - r() * 1.1, 0.10 + r() * 0.16, 0.7 + r() * 0.7, 1, 2.6, 0.25); }
+      for (let k = 0; k < 16; k++) G.spark(0.04 + (r() - 0.5) * 0.5, 1.32 + (r() - 0.5) * 0.5, 3.33, (r() - 0.5) * 1.6, r() * 1.2, -r() * 2.2, 0.010 + r() * 0.014, 0.5 + r() * 0.4, 0, 1.0, 6);
+    },
     step(e) { buzz(8 + 14 * e.a); for (let k = 0; k < 10 * e.a; k++) G.dust((r() - 0.5) * 1.4, 2.62, -3.0 + r() * 0.3, 1, 0.05, -0.25); },
     crash() {
-      buzz([40, 30, 60]);
-      for (let k = 0; k < 90; k++) G.spark((r() - 0.5) * 1.1, 0.1 + r() * 1.5, 3.1 - r() * 0.3, (r() - 0.5) * 2.6, (r() - 0.25) * 1.6, -1.2 - r() * 3.4, 0.35 + r() * 0.65, 0.7 + r() * 0.9, 1, 2.2, 0);
-      for (let k = 0; k < 46; k++) {
-        const a = r() * 6.28, q = 0.45 + r() * 0.35;
-        G.spark(Math.cos(a) * q, 0.85 + Math.sin(a) * q * 1.25, 3.0 - r() * 0.2, Math.cos(a) * (0.6 + r()), Math.sin(a) * 0.7 + 0.2, -(0.5 + r() * 1.8), 0.45 + r() * 0.5, 0.8 + r() * 0.8, 2.4, 2.4, -0.1);
+      buzz([60, 20, 90]);
+      // пыль клубится по кромке дыры, а середина чистая: в ней видно слона
+      for (let k = 0; k < 110; k++) {
+        const a = r() * 6.28, q = 0.62 + r() * 0.5, c = Math.cos(a), s = Math.sin(a);
+        G.spark(c * q * 0.95, Math.max(0.05, 1.05 + s * q * 1.35), 3.30 - r() * 0.25, c * (0.7 + r() * 1.6), s * 0.8 + 0.1, -(0.4 + r() * 2.0), 0.28 + r() * 0.42, 0.8 + r() * 0.9, 1.5, 2.2, 0);
       }
-      G.burst(0, 0.9, 2.9, 40, 3.2, 0.03);
+      for (let k = 0; k < 40; k++) G.spark((r() - 0.5) * 1.5, 0.06 + r() * 0.2, 3.2 - r() * 0.4, (r() - 0.5) * 2.4, r() * 0.4, -r() * 2.2, 0.3 + r() * 0.4, 0.9 + r() * 0.8, 1.6, 2.0, -0.05);
+      for (let k = 0; k < 60; k++) { const a = r() * 6.28, q = r() * 0.8; G.spark(Math.cos(a) * q, 1.2 + Math.sin(a) * q, 3.3, Math.cos(a) * 3.4 * r(), 0.6 + Math.sin(a) * 2.4 * r(), -1 - r() * 5, 0.012 + r() * 0.020, 0.6 + r() * 0.6, 0, 0.9, 5); }
+    },
+    skid() {      // пятки дымят по ковру
+      const s = F.slon;
+      buzz(10);
+      for (const e of [-1, 1]) for (let k = 0; k < 3; k++) G.spark(s.x + e * 0.20 + (r() - 0.5) * 0.12, 0.05, s.z - 0.52 + (r() - 0.5) * 0.1, e * (0.3 + r() * 0.8), 0.3 + r() * 0.6, 0.2 + r() * 0.8, 0.10 + r() * 0.12, 0.45 + r() * 0.4, 1, 2.0, -0.1);
+    },
+    slide() { buzz(40); puff(0, 0.06, F.slon.z - 0.3, 26, 0.45, 1.5, 0.22, 0.7); },
+    phew() { const t = SL.tip; for (let k = 0; k < 14; k++) G.spark(t[0], t[1] - 0.03, t[2] + 0.06, (r() - 0.5) * 0.5, -0.1 + r() * 0.3, 0.5 + r() * 0.9, 0.04 + r() * 0.06, 0.45 + r() * 0.35, 1, 2.2, -0.15); },
+    peri() { buzz(10); for (let k = 0; k < 5; k++) G.dust((r() - 0.5) * 0.3, 1.36, -1.86, 1, 0.07, 0.2); },
+    up(e) {
+      buzz([30, 20, 50]);
+      puff(e.x, e.y, e.z, 26, 0.35, 1.2, 0.20, 0.8);
+      G.burst(e.x, e.y + 0.1, e.z + 0.2, 40, 2.0, 0.022);
+    },
+    first(e) {      // чашка раскололась: золотой блеск — вот с чего начать
+      buzz([14, 30, 14]);
+      G.burst(e.x, e.y + 0.05, e.z + 0.08, 34, 0.9, 0.020);
     },
     hoof() { buzz(16); puff(F.slon.x, 0.03, F.slon.z, 14, 0.3, 0.9, 0.20, 0.6); },
     hit() {
@@ -278,18 +304,17 @@
       }
     },
     spill(e) { for (let k = 0; k < 2; k++) if (r() < 0.6) puff(e.x + (r() - 0.5) * 0.7, e.y + 0.05, e.z + 0.15, 1, 0.2, 0.7, 0.24, 0.9); },
-    hide() { SL.play('hide', true); },
     still() { UI.stamp(W.g.all); },
-    open() { SL.start(); },
     fly() { UI.land(); },
     end() { movieEnd(); },
   };
   const shock = (e) => { if (shocks[e.k]) shocks[e.k](e); };
 
   // ---------- такт ----------
+  let jogged = false, gust = -1;      // gust — сколько секунд катится волна от чиха
   const NONE = [], E = { items: 0, itemsAll: 1, over: false, hands: [], cam: null, film: null, look: null }, fps = { n: 0, t: 0, v: 60, even: 0, slow: 0 };
   function tick(dt) {
-    if (F) { dt *= F.on ? F.rate : 1; W.crown = SL.crown; }
+    if (F) { dt *= F.on ? F.rate : 1; W.crown = SL.crown; W.trunk = SL.tip; }
     W.tick(dt);
     events();
     lights(dt);
@@ -307,6 +332,17 @@
     ROOM.update(dt);
     PR.fly(F && F.fly);
     PR.bits(F ? F.bits : NONE);
+    WALL.set(F && F.wall);
+    PR.rug(F && F.rug);
+    PR.sway(F && F.sway);
+    if (gust >= 0) {
+      gust += dt;
+      if (gust > 2.2 || F) gust = -1;
+      G.U.uGust.value.set(0.3 + gust * 3.4, gust < 0 ? 0 : Math.exp(-gust * 0.4));
+    }
+    const jog = F && F.wall ? F.wall.t < 0 ? F.wall.hit : 1.5 * Math.exp(-F.wall.t * 5) : 0;
+    if (jog > 0.01 || jogged) ROOM.south(0.004 * jog * Math.sin(F ? F.clock * 73 : 0), 0.016 * jog * Math.abs(Math.sin(F ? F.clock * 37 : 0)), 0);      // часы и касса у стены подпрыгивают
+    jogged = jog > 0.01;
     G.U.uHand.value[1].set(0, 0.62, 0.10, 0.62 * (F ? F.front : 1));      // мягкий свет от игрока: низ горы не тонет в темноте
     G.render(dt);
     UI.frame(dt, W, mode === 'play');
@@ -428,7 +464,7 @@
     get state() {
       return { mode, fps: Math.round(fps.v), level: W.n, left: W.left(), all: W.g.all, sneezes: W.g.sneezes, visible: W.g.vis.size, pairs: W.g.pairs().length, over: W.over, blocked: W.blocked, hold: W.hold && W.hold.b.i, t: +W.t.toFixed(2), film: F && +F.t.toFixed(2), stat: { ...G.stat }, quality: LADDER[rung], save: SAVE };
     },
-    get W() { return W; }, get G() { return G; }, get A() { return A; }, get SL() { return SL; }, get ROOM() { return ROOM; }, get PR() { return PR; }, get UI() { return UI; }, get film() { return F; }, setFilm(f) { F = f; mode = 'film'; UI.film(true, f.full); },
+    get W() { return W; }, get G() { return G; }, get A() { return A; }, get SL() { return SL; }, get ROOM() { return ROOM; }, get PR() { return PR; }, get WALL() { return WALL; }, get UI() { return UI; }, get film() { return F; }, setFilm(f) { F = f; mode = 'film'; UI.film(true, f.full); },
     act, lights,
     hold(v) { hold = v; last = performance.now(); },
     run(s) { const n = Math.round(s * 60); for (let k = 0; k < n; k++) tick(1 / 60); },

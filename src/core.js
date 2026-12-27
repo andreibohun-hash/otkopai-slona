@@ -5,14 +5,17 @@
 const CFG = {
   LEVELS: 30,            // уровней в списке; формула levelOf продолжает их сколько угодно
   SKINS: 12,             // узоров в текстуре
-  // во сколько раз вещь крупнее своей модели: чашка не теряется рядом с блюдом
-  SIZE: { plate: 0.8, saucer: 1.2, cup: 1.5, bowl: 1.05, teapot: 1.0, sugar: 1.3, jug: 1.1, vase: 0.62, charger: 0.6, slonik: 1.0 },
-  FLAT: { plate: 1, saucer: 1, charger: 1 },                          // плоские: в руке повёрнуты лицом к игроку, на полке стоят
-  ALIKE: { plate: 1, saucer: 1, charger: 1, bowl: 1, sugar: 1 },      // правую половинку от левой на глаз не отличить: подходят любые две
+  // во сколько раз вещь крупнее своей модели: в куче все вещи примерно одного роста, чашка не теряется рядом с блюдом
+  SIZE: {
+    plate: 0.8, square: 0.95, heart: 0.88, fish: 0.9, cup: 1.5, mug: 1.4, bowl: 1.05, gravy: 0.92, teapot: 1.0, coffee: 0.95, sugar: 1.3, pumpkin: 1.12,
+    jug: 1.1, carafe: 0.95, vase: 0.62, goblet: 1.38, cake: 0.92, bell: 1.45, candle: 1.3, slonik: 1.0, piggy: 1.05, cat: 1.0,
+  },
+  FLAT: { plate: 1, square: 1, heart: 1, fish: 1 },      // плоские: в руке повёрнуты лицом к игроку, на полке стоят
+  ALIKE: { plate: 1, square: 1, heart: 1, bowl: 1, sugar: 1, pumpkin: 1, goblet: 1, cake: 1, bell: 1 },      // правую половинку от левой на глаз не отличить: подходят любые две
   HULL: 20,              // вершин у выпуклой оболочки половинки
   MOST: 64,              // больше стольких вещей одной формы в горе не бывает: по этому числу заранее отведена видеопамять
   STAGES: 7,             // на сколько отрезков делит уровень чих слона
-  DARK: 4,               // чёрный узор: гладкий слоник в нём теряется
+  DARK: 5,               // чёрный узор: гладкий слоник в нём теряется
 };
 // стеклянные полки в окне: полуширина, глубина, высоты, толщина стекла, просвет
 const RACK = { X: 0.94, Z: [-3.35, -2.98], Y: [0.86, 1.11, 1.36, 1.61, 1.86, 2.11, 2.36], T: 0.012, GAP: 0.238 };
@@ -101,7 +104,7 @@ function makeKit(shapes, mesh) {
       s.yaw = Math.hypot(v[0], v[2]) > 0.012 ? -Math.atan2(v[0], v[2]) + (flat ? 0 : 0.7) : -0.45;
     }
     kit.by[m.name] = h;
-    kit.shapes.push({ h, name: m.name, st: CFG.SIZE[m.name], flat, alike: CFG.ALIKE[m.name] || 0, r: m.r, hgt: m.h, mid, crack, sides });
+    kit.shapes.push({ h, name: m.name, st: CFG.SIZE[m.name], flat, alike: CFG.ALIKE[m.name] || 0, r: m.r, hgt: m.h, mid, crack, low: hi[2], sides });
   });
   return kit;
 }
@@ -140,8 +143,11 @@ function upright(kit, h, yaw) {
 // Ряды идут в глубину: у стекла блюда и вазы, посередине чайники, у края чашки. Вещи крупны настолько, насколько позволяет их число.
 const SHELF = {
   // [ширина с ручкой, радиус основания, где может стоять: 0 — у стекла, 1 — середина, 2 — край]; метры при размере CFG.SIZE
-  charger: [0.262, 0.03, [0]], plate: [0.256, 0.03, [0]], saucer: [0.232, 0.03, [0]], vase: [0.138, 0.062, [0, 1]], jug: [0.176, 0.070, [0, 1]],
-  teapot: [0.270, 0.101, [1]], slonik: [0.206, 0.100, [1, 0, 2]], bowl: [0.228, 0.110, [2, 1]], sugar: [0.200, 0.091, [2, 1]], cup: [0.190, 0.083, [2]],
+  plate: [0.256, 0.03, [0]], square: [0.240, 0.03, [0]], heart: [0.260, 0.03, [0]], fish: [0.306, 0.03, [0]],
+  vase: [0.138, 0.062, [0, 1]], jug: [0.176, 0.070, [0, 1]], carafe: [0.150, 0.071, [0, 1]], candle: [0.164, 0.078, [0, 1]], coffee: [0.226, 0.065, [1, 0]],
+  teapot: [0.270, 0.101, [1]], slonik: [0.206, 0.100, [1, 0, 2]], cat: [0.160, 0.066, [1, 0, 2]], pumpkin: [0.230, 0.112, [1, 2]], cake: [0.256, 0.126, [1, 2]],
+  bowl: [0.228, 0.110, [2, 1]], sugar: [0.200, 0.091, [2, 1]], gravy: [0.256, 0.070, [2, 1]], goblet: [0.146, 0.069, [2, 1]], piggy: [0.252, 0.064, [2, 1]],
+  cup: [0.190, 0.083, [2]], mug: [0.184, 0.068, [2]], bell: [0.178, 0.086, [2, 1]],
 };
 const STACK = 0.034;       // на сколько поднимается верхняя миска в стопке из двух
 function makeShelves(kit, count) {
@@ -191,9 +197,9 @@ function makeShelves(kit, count) {
       const S = kit.shapes[kit.by[n]], s = S.st * q, w = SHELF[n][0] * q, rad = SHELF[n][1] * q, cx = x + (gap + w) / 2, side = cx < -0.02 ? 1 : cx > 0.02 ? -1 : 0;
       x += gap + w;
       const z = lane === 0 ? RACK.Z[0] + (S.flat ? 0.055 : rad + 0.012) : lane === 2 ? RACK.Z[1] - rad * 0.86 : mix(RACK.Z[0], RACK.Z[1], 0.41), at = slots[S.h];
-      if (S.flat) at.push({ p: [cx, y + S.r * s * Math.sin(1.34) - 0.004, z], q: qAxis(1, 0, 0, 1.34), s, row });
+      if (S.flat) at.push({ p: [cx, y + S.low * s * Math.sin(1.34) - 0.004, z], q: qAxis(1, 0, 0, 1.34), s, row });
       else {
-        const turn = { teapot: side * 0.55, jug: side * 0.45, slonik: side * 0.4, cup: -0.55 + (at.length % 3) * 0.16, sugar: 0.2 }[n] || at.length * 0.9;
+        const turn = { teapot: side * 0.55, coffee: side * 0.5, jug: side * 0.45, gravy: side * 0.3, slonik: side * 0.4, piggy: side * 0.3, cat: side * 0.4, cup: -0.55 + (at.length % 3) * 0.16, mug: -0.5 + (at.length % 3) * 0.16, sugar: 0.2 }[n] || at.length * 0.9;
         at.push({ p: [cx, y, z], q: qAxis(0, 1, 0, turn), s, row });
         if (pairs(n) && at.length < count[S.h]) at.push({ p: [cx, y + STACK * s, z], q: qAxis(0, 1, 0, turn + 1.1), s, row, up: 1 });
       }
@@ -205,39 +211,44 @@ function makeShelves(kit, count) {
 }
 
 // ---------- уровни ----------
-const CLASH = [[0, 8], [0, 4], [4, 8], [3, 9], [7, 11], [1, 7], [1, 5], [2, 6], [9, 11], [6, 10], [2, 4], [4, 11]];      // узоры, которые легко спутать
+// Узоры: 0 василёк (белый), 1 кобальт, 2 горох (красный), 3 лимон, 4 олива, 5 полночь (чёрный), 6 пион, 7 поток (бирюза), 8 лис (рыжий), 9 лаванда, 10 лавр (айвори), 11 вишня (мятный)
+const CLASH = [[0, 10], [4, 11], [7, 11], [4, 7], [6, 9], [2, 8], [1, 5], [3, 10], [10, 11], [6, 10], [0, 11], [2, 6]];      // узоры, которые легко спутать
 const clash = (a, b) => CLASH.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 // горы: файл в assets/heaps → сколько в нём пар; порядок чередует длинные и короткие
 const HEAPS = { '250a': 250, '120t': 120, '180d': 180, '90v': 90, '320m': 320, '140m': 140, '200t': 200, '250d': 250 };
 const ORDER = ['250a', '120t', '180d', '90v', '320m', '140m', '200t', '250d'];
 const pairsOf = (n) => HEAPS[levelOf(n).heap];
-const FEAST = [9, 4, 8, 6, 0, 1, 5];      // узоры праздничного сервиза: вся лавина одного узора, пары ищут по форме
-const SOFT = [5, 7, 9, 10, 11];      // светлые и рыжие узоры: втроём они сливаются в одну массу
-// На каждом отрезке четыре узора: два остаются от прошлого (старым половинкам есть кого ждать), два новых — видно, что лавина принесла другое
-function palettes(R, stages) {
-  const out = [];
-  for (let s = 0; s < stages; s++) {
-    const was = s ? out[s - 1] : [];
+const FEAST = [7, 3, 2, 6, 1, 8, 9];      // узоры праздничного сервиза: вся лавина одного узора, пары ищут по форме
+// На отрезке четыре узора разной яркости: тёмный, светлый и два цветных, поэтому гора не рябит. Два остаются от прошлого
+// (старым половинкам есть кого ждать), два новых — видно, что лавина принесла другое
+const DEEP = [1, 5];
+const PALE = [0, 10, 11];
+const HUES = [2, 3, 4, 6, 7, 8, 9];
+// с чего начинается уровень: у соседних уровней общих цветных узоров нет
+const START = [[5, 0, 2, 9], [1, 10, 8, 4], [5, 0, 3, 6], [1, 10, 9, 7], [5, 11, 2, 3], [1, 0, 8, 6], [5, 10, 7, 2], [1, 11, 9, 8], [5, 0, 6, 4], [1, 0, 7, 3]];
+function palettes(R, stages, start) {
+  const out = [start], used = (k) => out.filter((L) => L.includes(k)).length;
+  const any = (L) => { const a = L[Math.floor(R() * L.length)], b = L[Math.floor(R() * L.length)]; return used(a) <= used(b) ? a : b; };      // чаще тот, которого на уровне ещё не было
+  for (let s = 1; s < stages; s++) {
+    const was = out[s - 1], [d, p, a, b] = was;
     let best = null;
-    for (let t = 0; t < 240 && !best; t++) {      // сперва новые не похожи и на ушедшие, потом — хотя бы на оставшиеся
-      const L = shuffle(was.slice(), R).slice(0, 2);
-      for (const k of shuffle(Array.from({ length: CFG.SKINS }, (_, i) => i), R)) {
-        if (L.length === 4) break;
-        if (!L.includes(k) && !was.includes(k) && !L.some((q) => clash(q, k)) && !(t < 120 && was.some((q) => clash(q, k)))) L.push(k);
-      }
-      if (L.length === 4 && L.filter((k) => SOFT.includes(k)).length < 3) best = L;
+    for (let t = 0; t < 300 && !best; t++) {
+      const keep = R() < 0.5 ? a : b, turn = Math.floor(R() * 3), L = turn === 0 ? [DEEP[1 - DEEP.indexOf(d)], p, keep, any(HUES)] : turn === 1 ? [d, any(PALE), keep, any(HUES)] : [d, p, any(HUES), any(HUES)];
+      const odd = L.filter((k) => !was.includes(k)), clear = (k, M) => !M.some((q) => q !== k && clash(q, k));
+      // новые не похожи ни на оставшихся, ни на тех, чьи половинки ещё лежат в горе; к концу поиска хватит первого
+      if (new Set(L).size === 4 && L.every((k) => clear(k, L)) && odd.length === 2 && (t > 200 || L.slice(2).every((k) => was.includes(k) || clear(k, was)))) best = L;
     }
-    out.push(best || (s ? was.slice() : [0, 1, 3, 2]));
+    out.push(best || was.slice());
   }
   return out;
 }
 const HAND = [
-  { heap: '250a', pal: [[0, 1, 3, 2], [1, 3, 6, 0], [0, 7, 3, 6], [8, 3, 1, 2], [0, 3, 5, 6], [4, 3, 1, 6], [0, 1, 3, 2]], feast: [3, 9] },
+  { heap: '250a', pal: [[1, 10, 8, 7], [5, 10, 7, 9], [5, 0, 9, 2], [1, 0, 3, 9], [1, 0, 7, 8], [5, 0, 8, 6], [5, 10, 8, 4]], feast: [3, 3] },
 ];
 function levelOf(n) {      // feast: [номер отрезка, узор] или null
   const R = mulberry32(n * 1009 + 17), L = Object.assign({ n, seed: n * 1009 + 17, heap: ORDER[(n - 1) % ORDER.length], pal: null, feast: null }, HAND[n - 1]);
   if (!L.pal) {
-    L.pal = palettes(R, CFG.STAGES);
+    L.pal = palettes(R, CFG.STAGES, START[(n - 2) % START.length]);
     const at = 2 + Math.floor(R() * (CFG.STAGES - 3)), own = FEAST.filter((k) => !L.pal[at - 1].some((q) => q === k || clash(q, k)));
     L.feast = [at, (own.length ? own : FEAST)[Math.floor(R() * (own.length || FEAST.length))]];
   }

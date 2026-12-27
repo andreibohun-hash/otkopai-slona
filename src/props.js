@@ -1,10 +1,12 @@
 'use strict';
-/* Витрина и гости заставки: стеклянные полки, бабочка, обломки стены. Геометрия собирается здесь, шейдеры — SHADERS, свет — LIGHT.
-     const pr = makeProps(THREE, G, tex)      tex — { rt_a } из комнаты
-     pr.fly([x, y, z, поворот, наклон, взмах, видна]);  pr.bits([{ p, q, s, c }]) */
-window.makeProps = function (THREE, G, tex) {
+/* Витрина и гости заставки: стеклянные полки, бабочка, обломки стены, ковёр складками. Геометрия собирается здесь, шейдеры — SHADERS, свет — LIGHT.
+     const pr = makeProps(THREE, G, ROOM)      — после ROOM.ready
+     pr.fly([x, y, z, поворот, наклон, взмах, видна]);  pr.bits([{ p, q, s, c }]);  pr.sway([x, z, крен]) — куда ушёл верх полок;
+     pr.rug({ z: где ступни, drag: насколько стащен, h: высота складок, len: шаг складок }) или null — ковёр лежит ровно */
+window.makeProps = function (THREE, G, ROOM) {
   const S = window.SHADERS, U = G.U;
-  U.uA = { value: tex.rt_a };
+  U.uA = { value: ROOM.tex.rt_a };
+  U.uSway = { value: new THREE.Vector3() };
   const put = (geo, mat, order) => {
     const m = new THREE.Mesh(geo, mat);
     m.frustumCulled = false;
@@ -71,10 +73,31 @@ window.makeProps = function (THREE, G, tex) {
   bits.setColorAt(0, new THREE.Color(1, 1, 1));
   bits.visible = false;
   G.scene.add(bits);
+  // ---------- ковёр: перед ступнями слона собирается гармошкой, края на месте ----------
+  const fold = { value: new THREE.Vector4(0, 0, 0, 0.2) }, rug = (() => {
+    const P = [], I = [], NX = 20, NZ = 168;
+    for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) {
+      P.push(-1.5 + 3 * i / NX, 2.2 - 4.2 * j / NZ);
+      if (i < NX && j < NZ) { const k = j * (NX + 1) + i; I.push(k, k + 1, k + NX + 2, k, k + NX + 2, k + NX + 1); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', float(P, 2));
+    g.setIndex(I);
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 9);
+    const K = ROOM.kit, m = put(g, K.mat(S.VS_RUG, K.rug.fs, { ...K.rug.uni, uFold: fold }, { LM: 1, FOLD: 1 }, { side: THREE.DoubleSide }), 6);
+    m.visible = false;
+    return m;
+  })(), flat = ROOM.group.children.find((m) => m.name === 'rug');
   const mat4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), pos = new THREE.Vector3(), size = new THREE.Vector3(), col = new THREE.Color();
 
   return {
-    film: [fly, bits],
+    film: [fly, bits, rug],
+    sway(v) { if (v) U.uSway.value.set(...v); else U.uSway.value.set(0, 0, 0); },
+    rug(f) {
+      rug.visible = !!f && f.h > 0.002;
+      flat.visible = !rug.visible;
+      if (f) fold.value.set(f.z, f.drag, f.h, f.len);
+    },
     fly(f) {
       fly.visible = !!f && f[6] > 0;
       if (!fly.visible) return;

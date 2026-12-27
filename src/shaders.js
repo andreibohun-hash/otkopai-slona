@@ -10,6 +10,7 @@ layout(location = 3) in uvec4 iA;
 layout(location = 4) in uvec4 iB;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform float uJolt, uT;
+uniform vec2 uGust;      // чих: докуда от слона докатилась волна, м; её сила
 vec3 qr(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 vec4 u8(uint x) { return vec4(uvec4(x, x >> 8, x >> 16, x >> 24) & 255u) / 255.; }
 vec4 iQ() { return normalize(vec4(unpackSnorm2x16(iB.x), unpackSnorm2x16(iB.y))); }
@@ -57,7 +58,7 @@ vec3 handSpec(vec3 p, vec3 r) {
   return c;
 }
 `;
-  // vK: x — подсветка (у жилы — какая доля трещины уже залита), y — вспышка, z — 0 лежит в горе, 1 в руке, в полёте или на полке
+  // vK: x — подсветка (у жилы — какая доля трещины уже залита), y — вспышка, z — 0 лежит в горе, 1 в руке, в полёте или на полке, w — насколько заслонена другими
   const VS = INST + `
 out vec3 vP, vN, vDif;
 out vec2 vUv;
@@ -72,6 +73,11 @@ void main() {
     vec3 c = iP();
     float h = fract(sin(dot(floor(c.xz * 24.), vec2(12.99, 78.23))) * 437.6);
     p.y += uJolt * uJolt * .045 * abs(sin(uT * (13. + h * 6.) + h * 6.)) * (.5 + h);
+  } else if (uGust.y > 0.) {      // а по морю посуды от слона до стен катится вал
+    vec2 e = iP().xz - vec2(0., -2.1);
+    float r = length(e), h = fract(sin(dot(floor(e * 19.), vec2(12.99, 78.23))) * 437.6), w = (r - uGust.x - h * .3) * 2.4, k = uGust.y * exp(-w * w);
+    p.y += k * (.10 + .27 * h);
+    p.xz += e / max(r, .1) * k * .12;
   }
   vP = p;
   vN = n;
@@ -99,7 +105,7 @@ void main() {
   float nv = max(dot(N, V), 0.);
   int L = int(vL + .5);
   vec3 tx = texture(uSvc, vec3(vUv, vL)).rgb;
-  vec3 alb = vM == 2 ? vec3(.80, .74, .65) : vM == 3 ? uIn[L] : tx;
+  vec3 alb = vM == 2 ? mix(vec3(.80, .74, .65), uIn[L], .38) : vM == 3 ? uIn[L] : tx;      // излом подкрашен глазурью: рваные белые края не рябят
   float br = vM == 2 ? 1. : 0., air = step(.5, vK.z);
   // золотая роспись узнаётся по цвету текстуры и отражает комнату, как металл
   float gr = tx.g / max(tx.r, .001), bl = tx.b / max(tx.r, .001);
@@ -111,6 +117,7 @@ void main() {
   vec3 env = envLight(vP, R, mix(.22, .75, br)) * (1. - .55 * sh.x) * (1. - .8 * sh.y);
   c = mix(c, c * .35 + env * vec3(1.15, .80, .38), gold * .8);
   c += (env * fr + handSpec(vP, R) * .05) * (1. - .85 * br) * (1. - gold * .6);
+  c *= 1. - .46 * vK.w * (1. - .8 * max(vK.x, vK.y));
   vec3 hi = mix(uCol[L], vec3(1., .84, .55), .6);
   c *= 1. + vK.x * .7;
   c += mix(hi, vec3(1., .76, .34), .6) * vK.x * (.10 + 1.5 * pow(1. - nv, 1.8)) + (alb * .55 + vec3(1., .72, .34) * (.05 + 1.3 * pow(1. - nv, 2.2))) * vK.y;
@@ -182,14 +189,43 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in float aM;
 uniform mat4 viewMatrix, projectionMatrix;
+uniform vec3 uSway;      // на сколько ушёл верх полок и на сколько он накренился; та же дуга у посуды — leanOf в film.js
 out vec3 vP, vN, vDif;
 flat out float vM;
 void main() {
-  vP = position;
+  float s = pow(max(0., position.y - .6) / 1.9, 1.2);
+  vP = position + vec3(uSway.x, -uSway.z * position.x, uSway.y) * s;
   vN = normal;
   vM = aM;
   vDif = volLight(position + normal * .03, normal);
-  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
+}`;
+  // ковёр: перед ступнями бегут складки, первая самая высокая; ткань под ступнями едет вместе с ними, края ковра на месте
+  const VS_RUG = `
+in vec2 position;
+uniform mat4 viewMatrix, projectionMatrix;
+uniform vec4 uFold;      // где ступни (z), на сколько стащен, высота складки, шаг складок
+out vec3 vP, vN, vD;
+out vec2 vUv, vL;
+out float vK, vDip;
+float ripple(vec2 p) {
+  float d = uFold.x - p.y + .025 * sin(p.x * 2.3 + 1.) + .012 * sin(p.x * 7.), e = smoothstep(-.02, .07, d) * exp(-max(d, 0.) * 2.4) * smoothstep(-2., -1.80, p.y) * (1. - .30 * p.x * p.x / 2.25);
+  float c = .5 - .5 * cos(6.2831853 * max(d, 0.) / uFold.w);
+  return uFold.z * e * c * (1.35 - .35 * c);
+}
+void main() {
+  float z = position.y, b = z > uFold.x ? smoothstep(2.2, uFold.x + .1, z) : exp((z - uFold.x) * 2.6) * smoothstep(-2., -1.55, z), e = .012;
+  vec2 p = vec2(position.x, z - uFold.y * b);
+  float h = ripple(p);
+  vP = vec3(p.x, .011 + h, p.y);
+  vN = normalize(vec3(ripple(p - vec2(e, 0.)) - ripple(p + vec2(e, 0.)), 2. * e, ripple(p - vec2(0., e)) - ripple(p + vec2(0., e))));
+  vDip = 1. - .55 * smoothstep(.02, .09, uFold.z) * smoothstep(.55, 0., h / max(uFold.z, .001)) * smoothstep(-.05, .1, uFold.x - p.y) * exp(-max(uFold.x - p.y, 0.) * 1.6);
+  vUv = vec2(position.x / 3. + .5, .5238117 - z * .2380955);
+  vL = vec2(.5700232 - p.y * .063009, 1. - (p.x * .0629888 + .0957046));
+  vK = lampMask(p);
+  vD = volDir(vP + vec3(0., .03, 0.));
+  vD *= min(1., .85 / max(length(vD), 1e-3));
+  gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.);
 }`;
   const FS_BRASS = `
 in vec3 vP, vN, vDif;
@@ -209,10 +245,11 @@ out vec4 o;
 uniform vec3 cameraPosition;
 void main() {
   vec3 N = normalize(vN), V = normalize(cameraPosition - vP);
-  if (dot(N, V) < 0.) N = -N;
+  float back = step(dot(N, V), 0.);      // кромку сзади видно сквозь само стекло: почти прозрачной
+  if (back > .5) N = -N;
   float nv = max(dot(N, V), 0.), f = .04 + .75 * pow(1. - nv, 4.);
   vec3 e = envLight(vP, reflect(-V, N), .06);
-  o = vM < .5 ? vec4(tone(e * f) * .8, .10 + f * .4) : vec4(tone(vDif * vec3(.45, .85, .75) + e * .4), .85);
+  o = vM < .5 ? vec4(tone(e * f) * .8, .10 + f * .4) : mix(vec4(tone(vDif * vec3(.45, .85, .75) + e * .4), .85), vec4(tone(e * .15), .16), back);
 }`;
   // золотые нити между двумя половинками: ленты к камере, по ним бежит блик
   const VS_LINE = `
@@ -303,5 +340,5 @@ void main() {
   else a = n.z > .7 && vL.z > 0. ? texture(uA, vec3(uv * 1.3 + vK.y, 2.)).rgb : texture(uA, vec3(uv + vK.y, 3.)).rgb * .75;
   o = vec4(tone(a * (volLight(vP, g) + streetLight(vP, g) * .5 + vec3(.06, .055, .05))), 1.);
 }`;
-  return { VS, FS, FS_GOLD, VS_H, FS_H, VS_SPARK, FS_SPARK, VS_PROP, FS_BRASS, FS_GLASS, VS_LINE, FS_LINE, VS_FLY, FS_FLY, VS_BITS, FS_BITS, PILE, HANDS };
+  return { VS, FS, FS_GOLD, VS_H, FS_H, VS_SPARK, FS_SPARK, VS_PROP, VS_RUG, FS_BRASS, FS_GLASS, VS_LINE, FS_LINE, VS_FLY, FS_FLY, VS_BITS, FS_BITS, PILE, HANDS };
 })();

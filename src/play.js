@@ -29,12 +29,13 @@ window.makePlay = function (RAPIER, kit, elephant) {
     g = makeGame(RAPIER, kit, heap, L, elephant, R, W.cam.asp, past);
     B = g.B;
     H = kit.shapes.map((S) => ({ S, s: S.st * heap.K }));
+    face = kit.shapes.map((S) => S.sides.map((d) => { const [a, b] = d.box.slice().sort((x, y) => y - x); return 0.5 * a * b * (S.st * heap.K) ** 2; }));      // площадь половинки на просвет
     const slope = heap.S || [], N = B.length + slope.length, count = kit.shapes.map(() => 0);      // море вокруг горы — для общих планов, его не разбирают
     for (const b of B) count[b.h] += 0.5;
     Object.assign(W, {
-      n, L, g, heap, N, K: heap.K, shelves: makeShelves(kit, count), items: [], over: '', film: null, tip: null, look: null, threads: [], thrA: 0,
+      n, L, g, heap, N, K: heap.K, shelves: makeShelves(kit, count), items: [], over: '', film: null, first: null, tip: null, look: null, threads: [], thrA: 0,
       P: new Float32Array(N * 3), Q: new Float32Array(N * 4), Z: new Float32Array(N), T: new Uint8Array(N), skin: new Uint8Array(N),
-      on: new Uint8Array(N), air: new Uint8Array(N), near: new Uint8Array(N), mv: new Uint8Array(N), flash: new Float32Array(N), glow: new Float32Array(N),
+      on: new Uint8Array(N), air: new Uint8Array(N), near: new Uint8Array(N), mv: new Uint8Array(N), flash: new Float32Array(N), glow: new Float32Array(N), dim: new Float32Array(N),
       stats: { t: past ? past.t : 0, best: 0, wrong: 0, hints: 0 },
     });
     used = kit.shapes.map(() => 0);
@@ -56,15 +57,14 @@ window.makePlay = function (RAPIER, kit, elephant) {
       W.Z[i] = H[p[0]].s;
       W.mv[i] = 1;
     });
-    // море лежит в файле от горы к берегу; show — сколько из него попадает в общий план чиха, ближе к камере уже не видно
-    W.slope = { from: B.length, n: slope.length, on: 0, moat: heap.moat || 0, show: slope.filter((p) => p[4] < 1.05).length };
-    brim = 1;
+    W.slope = { from: B.length, n: slope.length, on: 0, tide: heap.tide || [0, 0] };      // tide — сколько моря видно при 0…100 % оставшихся пар
     ebb = null;
     gone = [];
     st.sea = seaNow();
     st.told = g.left;
     if (past) for (const [h, k, i] of past.shelf) shelve(h, k, i, 1);
     lod();
+    for (const b of B) W.dim[b.i] = b.deep || 0;
     g.ev.length = 0;
     W.rev++;
     return W;
@@ -83,22 +83,14 @@ window.makePlay = function (RAPIER, kit, elephant) {
     W.air[i] = air;
     b.vp = p; b.vq = q; b.vs = s;
   };
-  // море отступает вместе с прогрессом, от берега к горе; в рабочем кадре его нет совсем
-  let ebb = null, gone = [], brim = 1;
-  const seaNow = () => Math.round(W.slope.show * g.left / g.all);
+  // Море примыкает к горе, но всё лежит за краем рабочего кадра: видно его только на общих планах. Оседает и сжимается вместе с горой
+  let ebb = null, gone = [];
+  const seaNow = () => { const T = W.slope.tide, x = g.left / g.all * (T.length - 1), k = Math.min(T.length - 2, Math.floor(x)); return Math.round(mix(T[k], T[k + 1], x - k)); };
   function sea(n) {
     const S = W.slope;
     if (n === S.on) return;
-    for (let k = Math.min(n, S.on); k < Math.max(n, S.on); k++) W.on[S.from + k] = k < n && (k >= S.moat || brim > 0) ? 1 : 0;
+    for (let k = Math.min(n, S.on); k < Math.max(n, S.on); k++) W.on[S.from + k] = k < n ? 1 : 0;
     S.on = n;
-    W.rev++;
-  }
-  // у самого подножия половинки краем попали бы в рабочий кадр: они вырастают, когда камера уже отъехала
-  function moat(k) {
-    const S = W.slope;
-    if (k === brim) return;
-    brim = k;
-    for (let j = 0; j < S.moat; j++) { const i = S.from + j; W.on[i] = k > 0 && j < S.on ? 1 : 0; W.Z[i] = H[W.T[i] >> 1].s * k; }
     W.rev++;
   }
   function recede() {      // на чихе видно, как оно уходит: крайние половинки вспыхивают и тают
@@ -125,8 +117,19 @@ window.makePlay = function (RAPIER, kit, elephant) {
     });
   }
   const hide = (b) => { W.on[b.i] = 0; };
-  // подробная сетка — только у тех, кого видно в рабочем кадре: остальные спрятаны в глубине горы
-  function lod() { for (const b of B) W.near[b.i] = W.air[b.i] || b.st === 1 || b.st === 5 || g.vis.has(b) || (g.seen - b.seen < 3 && b.known) ? 1 : 0; }
+  // подробная сетка — только у тех, кого видно в рабочем кадре: остальные спрятаны в глубине горы.
+  // Заодно глубина: насколько вещь заслонена другими, настолько она темнее — верхние выступают, гора читается слоями
+  let face = [];
+  function lod() {
+    const { X, Y } = HEAP.RAYS, C = g.cam, t = Math.tan(C.fov * RAD / 2), per = X * Y / (4 * t * t * C.asp);      // лучей на квадратный метр в метре от глаза
+    for (const b of B) {
+      const i = b.i, n = g.vis.get(b) || 0;
+      W.near[i] = W.air[i] || b.st === 1 || b.st === 5 || n || (g.seen - b.seen < 3 && b.known) ? 1 : 0;
+      if (!b.body) continue;
+      const p = b.vp, d = Math.hypot(p[0] - C.x, p[1] - C.y, p[2] - C.z);
+      b.deep = 1 - smooth((n * d * d / (per * face[b.h][b.side]) - 0.10) / 0.50);
+    }
+  }
   W.lod = lod;
 
   // ---------- камера ----------
@@ -146,11 +149,11 @@ window.makePlay = function (RAPIER, kit, elephant) {
   }
   W.idleCam = aim;
   // заставка: горы ещё нет, полки полны; потом каждая половинка на своём месте, полки пусты
-  W.bare = (items) => { moat(1); W.on.fill(0); W.slope.on = 0; W.items = items; W.live = false; W.rev++; };
+  W.bare = (items) => { W.on.fill(0); W.slope.on = 0; W.items = items; W.live = false; W.rev++; };
   W.settle = (poses) => {
     for (const [b, [p, q]] of poses) { W.on[b.i] = 1; W.skin[b.i] = b.k; W.place(b, p, q, H[b.h].s, 0); }
     W.on.fill(0, W.slope.from);
-    W.slope.on = brim = 0;
+    W.slope.on = 0;
     W.items = [];
     W.live = false;
     lod();
@@ -405,15 +408,23 @@ window.makePlay = function (RAPIER, kit, elephant) {
   W.at = (s, f) => { plan.push([W.t + s, f]); };
 
   // ---------- подсказка: пара, которую видно лучше всех ----------
-  function bestPair() {
+  function bestPair(ok) {
     let best = null, top = 0;
     const edge = (b) => { const c = W.screen(b.vp); return c[0] < W.px * 0.16 || c[0] > W.px * 0.84 || c[1] > W.py * 0.80 || c[1] < W.py * 0.28 ? 0.15 : 1; };
     for (const [a, b] of g.pairs()) {
-      const s = Math.min(g.vis.get(a), 30) * Math.min(g.vis.get(b), 30) * (a.rear || b.rear ? 0.4 : 1) * edge(a) * edge(b);
+      if (ok && !ok(a)) continue;
+      const cap = ok ? 200 : 30, s = Math.min(g.vis.get(a), cap) * Math.min(g.vis.get(b), cap) * (a.rear || b.rear ? 0.4 : 1) * edge(a) * edge(b);
       if (s > top) { top = s; best = [a, b]; }
     }
     return best;
   }
+  W.best = (names) => {      // лучшая пара, как её увидит рабочая камера, из вещей с такими именами или из любых: её принесёт заставка
+    const was = W.cam;
+    W.cam = Object.assign({}, was, W.viewOf('work'));
+    const P = bestPair((a) => !names || names.includes(kit.shapes[a.h].name));
+    W.cam = was;
+    return P;
+  };
   W.hint = () => { if (W.blocked || hand) return null; st.tip = bestPair(); if (st.tip) { st.idle = PLAY.HINT; W.stats.hints++; say('hint'); } return st.tip; };
   function teach(dt) {
     W.tip = null;
@@ -427,7 +438,8 @@ window.makePlay = function (RAPIER, kit, elephant) {
       return;
     }
     if (st.idle < (early ? 0.7 : PLAY.LOOK)) { st.tip = null; return; }
-    if (!st.tip || st.tip.some((b) => b.st > 1 || !g.vis.get(b))) st.tip = bestPair();
+    const gone = (P) => !P || P.some((b) => b.st > 1 || !g.vis.get(b));
+    if (gone(st.tip)) st.tip = gone(W.first) ? bestPair() : W.first;
     if (!st.tip) {      // на виду нет ни одной пары — слон чихает и встряхивает гору
       if (g.calm > 30 && !g.wave.length && !pairs.length && g.left) W.sneeze(true);
       return;
@@ -456,11 +468,11 @@ window.makePlay = function (RAPIER, kit, elephant) {
     W.t += dt;
     for (let k = 0; k < plan.length; k++) if (W.t >= plan[k][0]) { const f = plan.splice(k--, 1)[0][1]; f(); }
     if (!g) return;
-    const fade = Math.exp(-dt * 7);
+    const fade = Math.exp(-dt * 7), sink = 1 - Math.exp(-dt * 5);
     for (let i = 0; i < W.N; i++) { W.glow[i] *= fade; if (W.flash[i] > 0) W.flash[i] = Math.max(0, W.flash[i] - dt * 2); }
+    for (const b of B) if (b.body) W.dim[b.i] += ((W.air[b.i] || b.st === 5 ? 0 : b.deep || 0) - W.dim[b.i]) * sink;
     if (W.film) { W.film.step(dt); return; }
     if (!ebb) sea(W.over || (view === 'work' && !from && !st.wide) ? 0 : view === 'title' ? seaNow() : st.sea);
-    moat(view === 'title' ? 1 : smooth((st.wide - 0.06) / 0.34));
     recede();
     if (view === 'title') { aim(dt); return; }
     if (!W.over) W.stats.t += dt;

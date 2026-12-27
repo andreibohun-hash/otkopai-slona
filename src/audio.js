@@ -39,10 +39,10 @@ window.makeAudio = function (log) {
   let cb = 0; function film(e) {
     const now = ac.currentTime, k = e.k; if (k === 'start') { if (e.full) { nextBar = now + 0.06; bar = 0; } }
     else if (k === 'step') { one(sfx.boom, 0.30 + 0.55 * e.a, 0.82, 0); rattle(4 + Math.round(16 * e.a), 0.45, 0.05 + 0.13 * e.a, 0.03); }
-    else if (k === 'crash') { one(sfx.boom, 0.85, 0.7, 0); one(sfx.boom, 0.5, 1.15, 0.2, now + 0.05); breath(0.7, 1500, 180, 0.75); for (let i = 0; i < 16; i++) one(pick(sfx.snap), rnd(0.3, 0.75), rnd(0.22, 0.55), rnd(-0.6, 0.6), now + Math.pow(RND(), 1.6) * 0.5); for (let i = 0; i < 12; i++) one(sfx.velvet, rnd(0.2, 0.5), rnd(0.8, 1.7), rnd(-0.6, 0.6), now + 0.25 + RND() * 0.9); rattle(10, 0.8, 0.10); trumpet(330, 560, 0.75, 0.30); }
+    else if (k === 'crash') { one(sfx.boom, 1.0, 0.55, 0); one(sfx.boom, 0.7, 0.95, 0.2, now + 0.06); one(sfx.boom, 0.5, 0.8, -0.2, now + 0.24); for (let i = 0; i < 18; i++) one(pick(sfx.snap), rnd(0.2, 0.55), rnd(0.18, 0.42), rnd(-0.7, 0.7), now + 0.3 + RND() * 1.2); breath(0.7, 1500, 180, 0.75); for (let i = 0; i < 16; i++) one(pick(sfx.snap), rnd(0.3, 0.75), rnd(0.22, 0.55), rnd(-0.6, 0.6), now + Math.pow(RND(), 1.6) * 0.5); for (let i = 0; i < 12; i++) one(sfx.velvet, rnd(0.2, 0.5), rnd(0.8, 1.7), rnd(-0.6, 0.6), now + 0.25 + RND() * 0.9); rattle(10, 0.8, 0.10); trumpet(330, 560, 0.75, 0.30); }
     else if (k === 'hoof') { one(sfx.boom, 0.85, 0.95, 0); one(sfx.velvet, 0.5, 1.2, 0, now + 0.05); rattle(5, 0.25, 0.09, 0.03); }
     else if (k === 'brake') { trumpet(520, 700, 0.42, 0.22); breath(0.6, 1900, 800, 0.42); for (let i = 0; i < 7; i++) one(sfx.velvet, 0.28, 1.4 - i * 0.08, 0, now + 0.05 + i * 0.075); }
-    else if (k === 'slide') { whistle(980, 250, 0.62, 0.17); breath(0.62, 700, 1500, 0.30); }
+    else if (k === 'slide') { one(sfx.velvet, 0.9, 0.62, 0); whistle(170, 760, 0.16, 0.20); whistle(1050, 260, 0.50, 0.15, now + 0.15); breath(0.62, 700, 1500, 0.30); }      // ковёр распрямился и выстрелил
     else if (k === 'hit') { one(sfx.boom, 0.8, 0.78, 0); one(sfx.velvet, 0.5, 0.8, 0); rattle(46, 1.15, 0.22, 0.02); for (let i = 0; i < 6; i++) one(pick(sfx.big), 0.16, rnd(0.75, 1.1), rnd(-0.7, 0.7), now + 0.02 + i * 0.045); rattle(7, 0.5, 0.05, 1.15); }
     else if (k === 'phew') { hum(205, 122, 1.0, 0.20); breath(1.0, 1000, 420, 0.16); }
     else if (k === 'sit') { note(93, 0.20, 1.7, now, fx, 0.1); note(98, 0.10, 1.1, now + 0.07, fx, 0.1); [0.02, 0.13, 0.21, 0.27, 0.31].forEach((t, i) => one(pick(sfx.tiny), 0.16 + 0.03 * i, 1 + 0.04 * i, 0.1, now + t)); }
@@ -55,7 +55,27 @@ window.makeAudio = function (log) {
     else if (k === 'row') { one(sfx.boom, 0.55 + 0.05 * e.row, 0.95 - 0.05 * e.row, rnd(-0.3, 0.3)); rattle(10, 0.35, 0.14); one(pick(sfx.snap), 0.5, 0.3, 0); }      // срывается ещё одна полка
     else if (k === 'still') { one(sfx.boom, 0.75, 0.6, 0); one(pick(sfx.mid), 0.2, 0.9, 0.35, now + 0.32); [0.62, 0.80, 0.93, 1.02, 1.08, 1.13].forEach((t, i) => one(pick(sfx.tiny), 0.16 - 0.02 * i, 1.1, 0.4, now + t)); }      // тишина, и докатывается последняя чашка
     else if (k === 'fly') { breath(0.4, 500, 1800, 0.10); note(81, 0.22, 1.7, now + 0.45, fx, -0.4); note(86, 0.22, 2.4, now + 0.55, fx, -0.4); }
-    else if (k === 'open') { for (const t of [0.15, 0.55, 0.72, 1.25]) one(pick(sfx.tiny), rnd(0.10, 0.2), rnd(0.8, 1.1), rnd(-0.5, 0.5), now + t); }
+    else if (k === 'turn') breath(0.42, 280, 1500, 0.20);
+    else if (k === 'knock') {      // удар снаружи: глухо, хрустит кладка, сыплется штукатурка; на втором выпадает кирпич
+      one(sfx.boom, 0.85 + 0.15 * e.a, 0.66 - 0.06 * e.a, 0);
+      for (let i = 0; i < 6 + 7 * e.a; i++) one(pick(sfx.snap), rnd(0.25, 0.6), rnd(0.24, 0.5), rnd(-0.35, 0.35), now + 0.01 + Math.pow(RND(), 1.7) * 0.26);
+      for (let i = 0; i < 6; i++) one(sfx.velvet, rnd(0.08, 0.2), rnd(1.2, 2), rnd(-0.4, 0.4), now + 0.12 + RND() * 0.5);
+      rattle(5 + 6 * e.a, 0.5, 0.07, 0.05);
+      if (e.a) { one(pick(sfx.snap), 0.7, 0.34, 0, now + 0.42); one(sfx.velvet, 0.5, 0.9, 0, now + 0.43); one(pick(sfx.snap), 0.35, 0.4, 0.1, now + 0.55); }
+    }
+    else if (k === 'eyes') { note(81, 0.24, 1.1, now, fx, -0.3); note(86, 0.22, 1.7, now + 0.05, fx, 0); note(90, 0.20, 1.7, now + 0.10, fx, 0.3); }      // ах, посуда!
+    else if (k === 'skid') { one(sfx.velvet, 0.20, rnd(1.1, 1.6), rnd(-0.2, 0.2)); breath(0.09, 1500, 1100, 0.12); }
+    else if (k === 'stop') { one(sfx.velvet, 0.4, 0.8, 0); one(pick(sfx.tiny), 0.22, 1, 0.3, now + 0.10); hum(190, 262, 0.20, 0.14); }
+    else if (k === 'sway') {      // полки накренились: скрипит дерево, посуда съезжает в ту же сторону
+      for (let i = 0; i < 5; i++) one(pick(sfx.snap), 0.16 * e.a, 0.22 + 0.02 * i, e.side * 0.3, now + i * 0.05);
+      for (let i = 0; i < 4 + 10 * e.a; i++) one(pick(i % 3 ? sfx.tiny : sfx.mid), rnd(0.05, 0.15) * e.a, rnd(0.85, 1.2), e.side * rnd(0.1, 0.8), now + 0.05 + RND() * 0.32);
+      breath(0.4, 240, 420, 0.16 * e.a);
+    }
+    else if (k === 'wipe') breath(0.36, 1700, 800, 0.07, 0.12);
+    else if (k === 'peri') { whistle(260, 560, 0.34, 0.06, now + 0.05); for (let i = 0; i < 7; i++) one(pick(sfx.tiny), rnd(0.07, 0.15), rnd(0.85, 1.1), rnd(-0.3, 0.3), now + 0.05 + i * 0.06); }
+    else if (k === 'up') { one(sfx.boom, 0.7, 1.05, 0); breath(0.45, 500, 2600, 0.30); rattle(26, 0.75, 0.20, 0.01); trumpet(420, 650, 0.30, 0.24); }
+    else if (k === 'drop') whistle(1350, 520, 0.42, 0.07);
+    else if (k === 'first') { one(pick(sfx.big), 0.5, 0.95, 0.3); one(pick(sfx.snap), 0.8, 1.1, 0.2); [86, 90, 93, 98].forEach((n, i) => note(n, 0.24, 1.7, now + 0.05 + i * 0.06, fx, 0.2)); }      // раскололась — и вот первая пара
     if (log && k !== 'smash' && k !== 'spill') log('sound', { id: 'intro.' + k });
   }
   // ---------- вальс ----------

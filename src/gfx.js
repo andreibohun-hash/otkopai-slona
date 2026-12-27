@@ -19,7 +19,7 @@ window.makeGfx = function (THREE, renderer, D, kit) {
   cam.rotation.order = 'YXZ';
 
   // ---------- одна сетка на всю посуду: положения, развёртка, нормали и вид поверхности, индексы ----------
-  const V = META.verts, raw = new Uint16Array(D.bin, V * 24, META.index), idx = new Uint16Array(META.index);
+  const V = META.verts, raw = new Uint16Array(D.bin, V * 24, META.index), idx = new Uint32Array(META.index);
   for (const s of META.shapes) for (const g of [...s.geo, ...s.lod, ...s.dot, s.seam, s.seamf, s.whole, s.far]) for (let k = g.i; k < g.i + g.c; k++) idx[k] = raw[k] + g.v;
   const attr = {
     position: new THREE.BufferAttribute(new Float32Array(D.bin, 0, V * 3), 3),
@@ -67,10 +67,10 @@ window.makeGfx = function (THREE, renderer, D, kit) {
   LU.uHOn.value = 0.5;
   const far = () => [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)];
   const U = Object.assign({}, LU, {
-    uSvc: { value: skins }, uT: { value: 0 }, uJolt: { value: 0 },
+    uSvc: { value: skins }, uT: { value: 0 }, uJolt: { value: 0 }, uGust: { value: new THREE.Vector2() },
     uCol: { value: tint.map((c) => new THREE.Vector3(...c)) },
-    uIn: { value: tint.map((c) => new THREE.Vector3(...c.map((v) => 0.10 + 0.52 * Math.pow(v, 0.8)))) },
-    uGold: { value: [1, 1, 1, 0, 1, 0.8, 1, 0, 0, 1, 0, 0, 1] },
+    uIn: { value: Array.from({ length: 13 }, (_, k) => new THREE.Vector3(...(D.svc[k] ? D.svc[k].in : [235, 220, 190]).map((v) => Math.pow(v / 255, 2.2)))) },      // нутро — тот же цвет, чуть светлее: половинка читается одним пятном
+    uGold: { value: [1, 1, 1, 0, 1, 1, 0.5, 1, 0.4, 1, 1, 1, 1] },
     uKeyA: { value: new THREE.Vector4(0, 2.1, -3.6, 1) }, uKeyB: { value: new THREE.Vector4(0, 2.6, -0.2, 1) }, uKeyMix: { value: 0.9 },      // окно и люстра
     uHand: { value: far() }, uHandCol: { value: new THREE.Vector3(1.0, 0.74, 0.46) },
     uRes: { value: new THREE.Vector2(1, 1) }, uLine: { value: 0 }, uWide: { value: 3 },
@@ -284,7 +284,7 @@ window.makeGfx = function (THREE, renderer, D, kit) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], s = W.Z[i], t = W.T[i];
       const r = kit.shapes[t >> 1].sides[t & 1].r * s;
       if (!inView(x, y, z, r)) continue;
-      const px = r * lens / Math.hypot(x - C.x, y - C.y, z - C.z), k = pk(W.glow[i], W.flash[i], W.air[i], 0);
+      const px = r * lens / Math.hypot(x - C.x, y - C.y, z - C.z), k = pk(W.glow[i], W.flash[i], W.air[i], W.dim[i]);
       let v = W.near[i] ? (px > 27 ? 0 : px > 15 ? 1 : 2) : hidden ? 2 : px > 64 ? 0 : px > 21 ? 1 : 2;
       while (v < 3 && !put(pHalf, LV[v][t], x, y, z, s, W.skin[i], Q0[i], Q1[i], k)) v++;
       stat.halves++;

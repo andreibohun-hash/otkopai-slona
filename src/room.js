@@ -5,7 +5,7 @@
    Геометрия и карты — assets/room.* и assets/tex (см. assets/ROOM.md), свет собирает src/light.js. */
 window.makeRoom = function (THREE, renderer, GU) {
   const LIGHT = window.LIGHT, U = LIGHT.uniforms, group = new THREE.Group(), gl = renderer.getContext(); group.name = 'room'; let info = LIGHT.info, time = 0, onLoad = null;
-  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uBare: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
+  const v4 = () => ({ value: [new THREE.Vector4(0, -9, 0, 0), new THREE.Vector4(0, -9, 0, 0)] }), own = { uT: { value: 0 }, uBare: { value: 0 }, uWhole: { value: 0 }, uFlick: { value: 1 }, uPx: { value: 1 }, uCrumb: { value: null }, uHand: GU ? GU.uHand : v4(), uHandCol: GU ? GU.uHandCol : { value: new THREE.Vector3() } }, HEAD = 'precision highp float; precision highp int; precision highp sampler3D; precision highp sampler2DArray;\n' + LIGHT.glsl;
 
   // ---------- шейдеры ----------
   const VS = `
@@ -35,11 +35,17 @@ void main() {
 in vec3 vP, vN, vD; in vec2 vUv; out vec4 o; uniform vec3 cameraPosition;
 ` + window.SHADERS.HANDS + `
 #ifdef LM
-in vec2 vL; in float vK; uniform sampler2D uLA, uLB; uniform float uBare;
+in vec2 vL; in float vK; uniform sampler2D uLA, uLB; uniform float uBare, uWhole;
 vec3 lmAt(vec2 l) { vec3 a = texture(uLA, l).rgb, b = texture(uLB, l).rgb; a *= a; b *= b; return a * SC.x * uG.x + warm(b.r * SC.y * uG.y, C_CHAND) + warm(b.g * SC.z * vK, C_LAMP) + C_LANT * (b.b * SC.w * uG.w); }
 vec3 lightAt() { return lmAt(vL); }
 // под слоном запечена его сидячая тень: пока он не сел, закрываем её светом слева и справа (развёртка пола линейна: 0.062988 на метр)
-vec3 floorLight() { vec3 e = lmAt(vL); float x = vP.x / .85, k = uBare * step(abs(x), 1.) * smoothstep(-1.02, -1.24, vP.z); if (k < .002) return e; return mix(e, mix(lmAt(vL + vec2(0., (vP.x + .85) * .062988)), lmAt(vL + vec2(0., (vP.x - .85) * .062988)), x * .5 + .5), k); }
+vec3 across(float w, float z) { vec2 l = vL + vec2(max(vP.z - z, 0.) * .063046, 0.); return mix(lmAt(l + vec2(0., (vP.x + w) * .062988)), lmAt(l + vec2(0., (vP.x - w) * .062988)), clamp(vP.x / w * .5 + .5, 0., 1.)); }
+// дверь из модели убрана, её тень на полу закрываем так же; пока стена цела, нет и теней от кирпичей
+vec3 floorLight() {
+  vec3 e = lmAt(vL); float k = uBare * step(abs(vP.x), .85) * smoothstep(-1.02, -1.24, vP.z); if (k > .002) e = mix(e, across(.85, 9.), k);
+  k = smoothstep(.96, .80, abs(vP.x - .1)) * smoothstep(1.0, 1.15, vP.z) * max(smoothstep(3.38, 3.18, vP.z), uWhole); if (k > .002) e = mix(e, across(1.08, 2.62) * (1. - .45 * smoothstep(2.9, 3.4, vP.z)), k);
+  return e;
+}
 #else
 in vec3 vE;
 vec3 lightAt() { return vE; }
@@ -74,9 +80,15 @@ void main() {
 }`;
   const RUG = `
 uniform sampler2D uA, uN;
+#ifdef FOLD
+in float vDip;
+#endif
 ` + CRUMB + `
 void main() {
   vec3 E = floorLight(), a = texture(uA, vec2(vUv.x, 1. - vUv.y)).rgb, r = texture(uN, vP.xz * 3.1).rgb, N = vec3(0., 1., 0.), V = normalize(cameraPosition - vP), n = normalize(vec3(r.x * 2. - 1., .9, -(r.y * 2. - 1.))); float sh = pileShade(vP), s = pow(1. - max(V.y, 0.), 3.);
+#ifdef FOLD
+  n = normalize(normalize(vN) * .9 + vec3(r.x * 2. - 1., 0., 1. - r.y * 2.)); float q = max(dot(normalize(vN), normalize(vec3(0., 2.5, .4) - vP)), 0.); sh *= vDip * mix(1., .16 + 1.12 * q * q, smoothstep(.0, .12, 1. - normalize(vN).y)); s = 0.;
+#endif
   E = E * slope(n, N) * sh + handLight(vP, n) * sh; vec4 k = crumbs(vP); a = mix(a * (.94 + .5 * s) * (.82 + .36 * r.z), k.rgb, k.a); put(a * E + shine(N, V, mix(.95, .3, k.a), vec3(mix(.012, .04, k.a)), sh * .6));
 }`;
   const PROPS = `
@@ -105,31 +117,39 @@ void main() { vec3 p = aC.xyz; float a = aC.w * 6.283; p += vec3(sin(uT * .11 + 
   const tex = async (f, { srgb = false, wrap = false, mips = true, aniso = 1 } = {}) => { const t = new THREE.Texture(await LIGHT.bitmap(f)); t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.wrapS = t.wrapT = wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.generateMipmaps = mips; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.anisotropy = aniso; t.needsUpdate = true; renderer.initTexture(t); return t; };
   const maxLod = (t, l) => { const g = renderer.properties.get(t).__webglTexture; renderer.state.activeTexture(gl.TEXTURE0); renderer.state.bindTexture(gl.TEXTURE_2D, g); gl.texParameterf(gl.TEXTURE_2D, gl.TEXTURE_MAX_LOD, l); renderer.state.bindTexture(gl.TEXTURE_2D, null); return t; };
 
+  // куски модели по номерам треугольников: упавшая дверь (в игре её нет), отогнутые лоскуты обоев у края дыры, кирпичи и крошка на полу
+  const DOOR = [5974, 6572], FLAPS = [12488, 12928], HEAP_S = [12928, 14516], torn = {};
   async function build() {
     const T = 'assets/tex/', S = { srgb: true, wrap: true, aniso: 6 }, W = { wrap: true, aniso: 2 };
     const [bin, la, lb, ra, rn, pa, pn, ga, wn, aa, an, vn, vs] = await Promise.all([LIGHT.get('assets/room.bin').then((r) => r.arrayBuffer()), tex('assets/room_lm_a.webp', { mips: false }), tex('assets/room_lm_b.webp', { mips: false }), LIGHT.strip(T + 'rt_a.webp', 8, 1024).then((l) => LIGHT.arrayTex(THREE, renderer, l, 1024, { srgb: true, aniso: 4 })), LIGHT.strip(T + 'rt_n.webp', 8, 512).then((l) => LIGHT.arrayTex(THREE, renderer, l, 512, { srgb: false, aniso: 2 })), tex(T + 'parquet_a.webp', S), tex(T + 'parquet_n.webp', W), tex(T + 'rug_a.webp', { srgb: true, aniso: 6 }), tex(T + 'weave_n.webp', W), tex(T + 'props_a.webp', { srgb: true, aniso: 2 }), tex(T + 'props_n.webp'), tex(T + 'view_n.webp', { srgb: true }), tex(T + 'view_s.webp', { srgb: true }), tex(T + 'crumbs.webp', { srgb: true, wrap: true, aniso: 4 }).then((t) => { own.uCrumb.value = t; })]);
     info = LIGHT.info; maxLod(aa, 3); maxLod(an, 2); const s = info.sc, f = (v) => v.toFixed(4); sc = `const vec4 SC = vec4(${f(s.dusk)}, ${f(s.chand)}, ${f(s.lamps)}, ${f(s.lantern)});\n`;
+    const south = { value: new THREE.Vector3(...info.p0) }; room.south = (x, y, z) => south.value.set(info.p0[0] + x, info.p0[1] + y, info.p0[2] + z);
     const nv = info.verts, base = { uP0: { value: new THREE.Vector3(...info.p0) }, uPS: { value: info.ps } }, L = { uLA: { value: la }, uLB: { value: lb } }, us = (v) => ({ uUS: { value: v } }), two = (a, n) => ({ uA: { value: a }, uN: { value: n } });
     const tab = { uMat: { value: info.mats.map((m) => new THREE.Vector4(...m.t, m.l)) }, uMat2: { value: info.mats.map((m) => new THREE.Vector2(m.r, m.e)) } }, MATS = info.mats.length;
     const M = {
       lm: mat(VS, FS + MAIN, { ...base, ...L, ...tab, ...us(16), ...two(ra, rn) }, { LM: 1, MATS }), vx: mat(VS, FS + MAIN, { ...base, ...tab, ...us(16), ...two(ra, rn) }, { MATS }), floor: mat(VS, FS + FLOOR, { ...base, ...L, ...us(16), ...two(pa, pn) }, { LM: 1 }), rug: mat(VS, FS + RUG, { ...base, ...L, ...us(1), ...two(ga, wn) }, { LM: 1 }),
+      P_S: mat(VS, FS + PROPS, { ...base, uP0: south, ...us(1), ...two(aa, an) }, {}, { side: THREE.DoubleSide }),      // часы и касса у южной стены: от ударов подпрыгивают
       props: mat(VS, FS + PROPS, { ...base, ...us(1), ...two(aa, an) }, {}, { side: THREE.DoubleSide }), shade: mat(VS, FS + SHADE, { ...base, ...us(1) }, {}, { side: THREE.DoubleSide }), view_n: mat(VS2, VIEW, { ...base, uA: { value: vn } }), view_s: mat(VS2, VIEW, { ...base, uA: { value: vs } }), glass: mat(VS2, GLASS, base, {}, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }),
     };
     const iOff = nv * 24, I = info.i32 ? Uint32Array : Uint16Array;
     for (const m of info.meshes) {
       const g = new THREE.BufferGeometry(), at = (n, C, off, k, norm = true) => g.setAttribute(n, new THREE.BufferAttribute(new C(bin, off, m.n * k), k, norm)); at('position', Uint16Array, m.v * 8, 4); at('normal', Int8Array, nv * 8 + m.v * 4, 4); at('uv', Uint16Array, nv * 12 + m.v * 4, 2);
       if (m.lit === 'lm') g.setAttribute('aL', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(new Uint16Array(bin, nv * 16 + m.v * 8, m.n * 4), 4), 2, 0, true)); else if (m.lit === 'vx') { const b = new THREE.InterleavedBuffer(new Uint8Array(bin, nv * 16 + m.v * 8, m.n * 8), 8); g.setAttribute('aA', new THREE.InterleavedBufferAttribute(b, 4, 0, true)); g.setAttribute('aB', new THREE.InterleavedBufferAttribute(b, 4, 4, true)); }
-      g.setIndex(new THREE.BufferAttribute(new I(bin.slice(iOff + m.i * I.BYTES_PER_ELEMENT, iOff + (m.i + m.c) * I.BYTES_PER_ELEMENT)), 1)); const lo = new THREE.Vector3(...m.lo), hi = new THREE.Vector3(...m.hi); g.boundingBox = new THREE.Box3(lo, hi); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+      let ix = new I(bin.slice(iOff + m.i * I.BYTES_PER_ELEMENT, iOff + (m.i + m.c) * I.BYTES_PER_ELEMENT)); const cut = (a, b) => { const o = ix.slice(a * 3, b * 3), q = new I(ix.length - o.length); q.set(ix.subarray(0, a * 3)); q.set(ix.subarray(b * 3), a * 3); ix = q; return o; };
+      if (m.name === 'V_C') cut(...DOOR); if (m.name === 'V_S') { torn.brick = cut(...HEAP_S); torn.paper = cut(...FLAPS); } g.setIndex(new THREE.BufferAttribute(ix, 1)); const lo = new THREE.Vector3(...m.lo), hi = new THREE.Vector3(...m.hi); g.boundingBox = new THREE.Box3(lo, hi); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
       const q = new THREE.Mesh(g, M[m.name] || (m.name[0] === 'L' ? M.lm : m.name[0] === 'P' ? M.props : M.vx)); q.name = m.name; q.matrixAutoUpdate = false; q.renderOrder = m.name === 'glass' ? 12 : m.name.startsWith('view') ? 9 : m.name[0] === 'V' || m.name[0] === 'P' ? 5 : m.name === 'rug' ? 6 : 7; group.add(q);
     }
     // ореолы и пылинки
     const H = [...info.bulbs.map((p) => [p[0], p[1] + .02, p[2], .34, 0, 0]), ...info.lamps.map((p, i) => [p[0], p[1] - .03, p[2], .30, 1, i]), [...info.lantern, .62, 2, 0]], hc = [], hg = [], hi = []; H.forEach((h, i) => { for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { hc.push(...h.slice(0, 4)); hg.push(x, y, h[4], h[5]); } hi.push(...[0, 1, 2, 0, 2, 3].map((k) => i * 4 + k)); });
     const hq = new THREE.BufferGeometry(); hq.setAttribute('aC', new THREE.Float32BufferAttribute(hc, 4)); hq.setAttribute('aG', new THREE.Float32BufferAttribute(hg, 4)); hq.setIndex(hi); const halo = new THREE.Mesh(hq, mat(VS_HALO, FS_HALO, {}, {}, ADD)); halo.renderOrder = 14;
     let r = 7; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647, dc = []; for (let i = 0; i < 170; i++) { const k = rnd(), z = 3.2 - 4.4 * k; dc.push((rnd() * 1.7 - .85) * (1 + k * .8) + .1, .1 + rnd() * (2.5 - 1.6 * k), z, rnd()); } const dq = new THREE.BufferGeometry(); dq.setAttribute('aC', new THREE.Float32BufferAttribute(dc, 4)); const dust = new THREE.Points(dq, mat(VS_DUST, FS_DUST, {}, {}, ADD)); dust.renderOrder = 15;
+    const vs0 = group.children.find((q) => q.name === 'V_S'), part = (name, ix) => { const g = new THREE.BufferGeometry(); for (const k in vs0.geometry.attributes) g.setAttribute(k, vs0.geometry.attributes[k]); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.boundingSphere = vs0.geometry.boundingSphere; const q = new THREE.Mesh(g, M.vx); q.name = name; q.matrixAutoUpdate = false; q.renderOrder = 5; group.add(q); return q; }; room.torn = { paper: part('torn_paper', torn.paper), brick: part('torn_brick', torn.brick) };
+    // мастерская для src/wall.js: те же материалы и карты, что у стены
+    room.kit = { mat, FS, MAIN, uni: { ...base, ...L, ...tab, ...two(ra, rn) }, MATS, info, rug: { fs: FS + RUG, uni: { ...L, ...two(ga, wn) } } };
     for (const m of [halo, dust]) { m.frustumCulled = false; m.matrixAutoUpdate = false; group.add(m); } halo.name = 'halo'; dust.name = 'dust'; room.materials = M; room.tex = { rt_a: ra, rt_n: rn, crumb: own.uCrumb.value }; if (onLoad) onLoad();
   }
   const room = {
-    group, light: LIGHT, ready: null, materials: null, tex: null, bare(v) { own.uBare.value = v; },
+    group, light: LIGHT, ready: null, materials: null, tex: null, bare(v) { own.uBare.value = v; }, whole(v) { own.uWhole.value = v; },
     update(dt) { time += dt; own.uT.value = time; const k = own.uFlick.value = 1 + .055 * Math.sin(time * 11.3) * Math.sin(time * 6.1 + 1) + .035 * Math.sin(time * 23.7 + 2) * Math.sin(time * 3.3); own.uPx.value = renderer.domElement.height * .62; if (U.uG.value) U.uG.value.w = LIGHT.levels.lantern * k; LIGHT.flush(); },
   };
   room.ready = build(); return room;
